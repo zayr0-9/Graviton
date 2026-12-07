@@ -1,0 +1,42 @@
+{
+  "openaichatgpt": {
+    "version": "chatgpt",
+    "maxCompletionTokens": 128000,
+    "outputTokenLimit": 128000,
+    "thinking": true,
+    "supportsImages": true,
+    "supportsStructuredOutputs": true,
+    "models": [
+      { "id": "gpt-6-sol", "name": "GPT-6-Sol", "description": "Flagship GPT-6 model for complex, demanding work" },
+      { "id": "gpt-6.2-sol", "name": "GPT-6.2-Sol", "description": "GPT-6.2 Sol model." },
+      { "id": "gpt-6.1-sol", "name": "GPT-6.1-Sol", "description": "Latest workhorse model for coding and everyday work." },
+      { "id": "gpt-6-luna", "name": "GPT-6-Luna", "description": "Fast and efficient GPT-6 model" },
+      { "id": "gpt-6.2-astra", "name": "GPT-6.2-Astra", "description": "GPT-6.2 Astra model." },
+      { "id": "gpt-6-astra", "name": "GPT-6-Astra", "description": "Our most capable model for complex, demanding work." },
+      { "id": "gpt-5.6-terra", "name": "GPT-5.6 Terra", "description": "Balanced GPT-5.6 model for everyday work" }
+    ]
+  },
+  "zai": {
+    "contextLength": 128000,
+    "outputTokenLimit": 8192,
+    "thinking": true,
+    "models": [{ "id": "glm-5.1" }, { "id": "glm-4.6" }]
+  },
+  "deepseek": {
+    "contextLength": 1048576,
+    "maxCompletionTokens": 393216,
+    "outputTokenLimit": 393216,
+    "thinking": true,
+    "models": [{ "id": "deepseek-flash" }, { "id": "deepseek-v4-pro" }]
+  },
+  "bedrock": {
+    "contextLength": 200000,
+    "outputTokenLimit": 8192,
+    "models": [
+      { "id": "anthropic.claude-3-5-sonnet-20241022-v2:0" },
+      { "id": "anthropic.claude-3-5-haiku-20241022-v1:0" },
+      { "id": "anthropic.claude-3-sonnet-20240229-v1:0" },
+      { "id": "anthropic.claude-3-haiku-20240307-v1:0" }
+    ]
+  }
+}

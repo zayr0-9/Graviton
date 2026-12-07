@@ -6,6 +6,8 @@
 
 import { createHostAppClient, getHostAppContext } from '../platform/hostAppClient'
 import { isBrowserClient } from '../platform/clientCapabilities'
+import { resolveRegistryProvider } from '../../../../shared/providerModels'
+import { getStoredCatalogSelectionName } from '../features/chats/providerModelsClient'
 import { buildLocalApiUrl, localApi } from './api'
 import { executeToolAndWait } from './executeToolAndWait'
 
@@ -77,6 +79,8 @@ function inferProviderFromModel(modelName: string): GenerationProvider {
 function readCurrentSelection(): { provider: GenerationProvider | null; model: string | null } {
   try {
     const provider = normalizeGenerationProvider(localStorage.getItem('currentProvider') || '')
+    const registryProvider = resolveRegistryProvider(provider)
+    if (registryProvider) return { provider, model: getStoredCatalogSelectionName(registryProvider) }
     const raw = localStorage.getItem('selectedModel')
     const parsed = raw ? JSON.parse(raw) : null
     const model = parsed && typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : null

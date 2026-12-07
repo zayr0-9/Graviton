@@ -16,7 +16,7 @@
  * - attachmentsBase64 is turn-1 only (sent once on the initial request).
  */
 
-import { isReasoningLevel, type ReasoningLevel } from '../../../../../shared/reasoningLevel'
+import { allowsMaxReasoning, isReasoningLevel, limitReasoningEffort, type ReasoningLevel } from '../../../../../shared/reasoningLevel'
 import { newClientId } from '../../helpers/clientId'
 import { isClaudeProvider } from '../../../../../shared/claudeProvider'
 import type { ContextDirectorySettings } from '../../../../../shared/contextDirectories'
@@ -171,6 +171,13 @@ export function buildServerLoopRequest(operation: ServerLoopOperation, params: B
   }
 
   const tools = shapeTools(params.tools)
+  // Resolve against the actual request target (which can differ from the visible composer
+  // on historical branches). Keep reasoningLevel as the unclamped branch preference.
+  const config = params.reasoningConfig
+  const reasoningConfig = config && typeof config === 'object' && 'effort' in config && config.effort === 'max'
+    && !allowsMaxReasoning(params.provider, params.modelName)
+    ? { ...config, effort: limitReasoningEffort(config.effort, false) }
+    : config
 
   const body: Record<string, unknown> = {
     ...(params.isBranch === true ? { isBranch: true } : {}),
@@ -183,7 +190,7 @@ export function buildServerLoopRequest(operation: ServerLoopOperation, params: B
     includeOperationModePrompt: true,
     planModeVerbosity: params.planModeVerbosity,
     think: params.think,
-    reasoningConfig: params.reasoningConfig,
+    reasoningConfig,
     subagentReasoningEffort: params.subagentReasoningEffort,
     imageConfig: params.imageConfig,
     rootPath: params.rootPath ?? null,

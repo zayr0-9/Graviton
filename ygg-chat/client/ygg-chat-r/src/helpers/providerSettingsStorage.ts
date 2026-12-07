@@ -3,6 +3,7 @@
 
 import { getHostExecutionPreferences, getHostExecutionRevision, saveHostExecutionPreference } from '../services/hostExecutionClient'
 import { normalizeCompactionThreshold } from '../../../../shared/compaction'
+import { isOpenAIChatGPTProviderName } from '../../../../shared/openAIChatGPT'
 import providersList from '../../../../shared/providers.json'
 import { isNativeShell } from '../platform/clientCapabilities'
 
@@ -84,11 +85,7 @@ export function normalizeOpenAiChatGptMaxContextTokens(value: unknown): number {
   )
 }
 
-export function isOpenAIChatGPTProviderName(providerName: unknown): boolean {
-  if (typeof providerName !== 'string') return false
-  const normalized = providerName.trim().toLowerCase().replace(/\s+/g, '')
-  return normalized === 'openai' || normalized === 'openaichatgpt' || normalized === 'openai(chatgpt)'
-}
+export { isOpenAIChatGPTProviderName }
 
 export function resolveProviderContextLength(
   providerName: unknown,

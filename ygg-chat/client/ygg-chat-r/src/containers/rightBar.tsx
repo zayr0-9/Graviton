@@ -15,7 +15,7 @@ import {
   whenMonacoWorkspaceLoaded,
 } from '../components/Monaco/monacoWorkspace'
 import { CommitGraph } from '../components/CommitGraph/CommitGraph'
-import { TextArea } from '../components/TextArea/TextArea'
+import { ResearchNotePane } from '../components/MarkdownContent/ResearchNotePane'
 import { useHtmlDarkMode } from '../components/ThemeManager/themeConfig'
 import { updateResearchNote } from '../features/conversations/conversationActions'
 import { makeSelectConversationById } from '../features/conversations/conversationSelectors'
@@ -748,12 +748,10 @@ const RightBar: React.FC<RightBarProps> = ({
   // Get conversation data using selector
   const conversation = useSelector(conversationId ? makeSelectConversationById(conversationId) : () => null)
 
-  // Initialize local note from conversation data
+  // Reset the displayed note when switching conversations, including to one without a note.
   useEffect(() => {
-    if (conversation?.research_note !== undefined) {
-      setLocalNote(conversation.research_note || '')
-    }
-  }, [conversation?.research_note])
+    setLocalNote(conversation?.research_note ?? '')
+  }, [conversationId, conversation?.research_note])
 
   // Debounced update function
   const debouncedUpdate = useCallback(
@@ -2284,19 +2282,19 @@ const RightBar: React.FC<RightBarProps> = ({
       }}
       aria-label='Research Notes'
     >
-      {!isEditorDockOpen && !isCollapsed && (
+      {!fullscreenWorkspace && !isCollapsed && (
         <div
-          className='group absolute inset-y-0 left-0 z-30 flex cursor-col-resize select-none items-center justify-center'
+          className='group absolute inset-y-0 left-0 z-30 flex touch-none cursor-col-resize select-none items-center justify-center'
           style={{ width: `${RIGHT_BAR_RESIZE_HANDLE_WIDTH_PX}px` }}
           role='separator'
           aria-orientation='vertical'
-          aria-label={isCollapsed ? 'Drag to expand right sidebar' : 'Drag to resize right sidebar'}
+          aria-label='Drag to resize right sidebar'
           aria-valuemin={RIGHT_BAR_MIN_WIDTH_PX}
           aria-valuemax={maxResizableSidebarWidth}
           aria-valuenow={resolvedRightBarWidth}
           onMouseDown={handleSidebarResizeMouseDown}
           onTouchStart={handleSidebarResizeTouchStart}
-          title={isCollapsed ? 'Drag to expand sidebar' : 'Drag to resize sidebar'}
+          title='Drag to resize sidebar'
         >
           <div
             className={`h-full w-px transition-colors ${
@@ -3634,29 +3632,17 @@ const RightBar: React.FC<RightBarProps> = ({
                   )}
                 </div>
               </div>
+            ) : conversationId ? (
+              <ResearchNotePane
+                key={conversationId}
+                content={localNote}
+                onChange={handleNoteChange}
+                fallbackFileSearchRoot={currentPath || ccCwd || null}
+              />
             ) : (
-              // Note tab - show current conversation note editor
-              <>
-                {!conversationId ? (
-                  <div className='text-xs text-neutral-500 dark:text-neutral-400 px-2 py-1'>
-                    Select a conversation to add notes
-                  </div>
-                ) : (
-                  <div className='h-full flex flex-col'>
-                    <TextArea
-                      value={localNote}
-                      onChange={handleNoteChange}
-                      placeholder='Enter research notes for this conversation...'
-                      className='w-full resize-none flex-1 border-0 dark:border-0'
-                      minRows={undefined}
-                      maxRows={undefined}
-                      fillAvailableHeight={true}
-                      autoFocus={false}
-                      fallbackFileSearchRoot={currentPath || ccCwd || null}
-                    />
-                  </div>
-                )}
-              </>
+              <div className='text-xs text-neutral-500 dark:text-neutral-400 px-2 py-1'>
+                Select a conversation to add notes
+              </div>
             )}
           </div>
         </div>

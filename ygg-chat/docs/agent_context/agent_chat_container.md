@@ -144,7 +144,7 @@ Do not reintroduce unconditional auto-scroll on every stream chunk. Long final a
 
 ## Composer and Send Flow
 
-The composer is a local controlled component (`ChatInputController`) with an imperative ref. This intentionally keeps high-frequency typing out of top-level Chat state.
+The composer is a local controlled component (`ChatInputController`) with an imperative ref. This intentionally keeps high-frequency typing out of top-level Chat state. Its Up/Down recall uses renderer-local `sentMessageHistory`, which records raw text from composer sends/queues, submitted inline message edits, and admitted branch or Explain prompts. For Explain, only the typed question is recorded, not the appended selection. Unsubmitted drafts and note edits are not recorded.
 
 Normal send flow:
 1. `handleComposerSubmit()` checks slash commands, then calls `handleSend(multiReplyCount)`.
@@ -247,6 +247,7 @@ Important Chat-owned keys/events:
 - `chat:heimdallVisible`
 - `chat:leftWidthPct`
 - `chat:fontSizeOffset`
+- `chat:expandedPadding`: extra per-side transcript inset in the single-pane layout, capped by the available width.
 - `chat:groupToolReasoningRuns`
 - `chat:virtualRowsV2`
 - `chat:openaiFastServiceTier`
@@ -374,7 +375,7 @@ Chat uses the opt-in `useFileInsertion` adapter in `src/features/fileInsertion/`
 
 PDFs with selectable text, Word `.docx`, Excel `.xlsx`, and text files (including Markdown, JSON, CSV, and TSV) are converted locally. PDF.js uses a bundled worker; Office parsing runs off the UI thread. XLSX emits sheet names and tab-separated values, not formula execution. Scanned PDFs need OCR, and legacy `.doc` and `.xls` need conversion. Limits are reported per batch/file; successful files are still inserted when a sibling fails.
 
-The result is filename-labeled, editable text in the existing draft; no document upload, attachment record, or automatic send. It replaces the selection if the draft is unchanged, otherwise appends within the same scope. Changing conversation or branch, leaving the composer, or cancelling invalidates in-flight conversion. Send and Queue wait for extraction to finish or be cancelled; workspace mention expansion skips imported blocks.
+The composer folds each extracted file into an inline filename chip with a Lucide file-type icon. Hover or focus previews the extracted text; click, tap, or keyboard activation keeps the preview open for scrolling. Deleting the chip removes its file. The existing fenced Markdown blocks remain the canonical draft and model input; there is no document upload, attachment record, or automatic send. It replaces the selection if the draft is unchanged, otherwise appends within the same scope. Changing conversation or branch, leaving the composer, or cancelling invalidates in-flight conversion. Send and Queue wait for extraction to finish or be cancelled; workspace mention expansion skips imported blocks.
 
 Validation: `npm run test:renderer`, both renderer builds, `node scripts/test-browser-workspace.cjs --documents`, and the opt-in macOS `node scripts/test-native-document-paste.cjs` (uses and restores the system clipboard).
 

@@ -4,12 +4,14 @@ import { insertFileText, processInsertionFiles, type FileProcessor } from './fil
 type FileInsertionOptions = {
   inputRef: RefObject<HTMLInputElement | HTMLTextAreaElement | null>
   value: string
+  displayValue?: string
   onChange?: (value: string, cursor: number) => void
   enabled: boolean
   scope?: string
   multiline?: boolean
   processors?: readonly FileProcessor[]
   format?: (name: string, text: string) => string
+  insert?: (value: string, text: string, start: number, end: number) => { value: string; cursor: number; displayValue?: string }
 }
 
 export type InputFileInsertionHandle = {
@@ -19,7 +21,7 @@ export type InputFileInsertionHandle = {
 
 /** Bind the file engine to one controlled input. No document-wide listeners or draft storage. */
 export function useFileInsertion(options: FileInsertionOptions) {
-  const { enabled, scope, value } = options
+  const { enabled, scope, value, displayValue = value } = options
   const latest = useRef(options)
   const job = useRef<AbortController | null>(null)
   const wantedCursor = useRef<{ value: string; position: number } | null>(null)
@@ -41,7 +43,7 @@ export function useFileInsertion(options: FileInsertionOptions) {
   useLayoutEffect(() => {
     const cursor = wantedCursor.current
     const field = latest.current.inputRef.current
-    if (cursor && cursor.value === value && field && document.activeElement === field) {
+    if (cursor && cursor.value === displayValue && field && document.activeElement === field) {
       field.setSelectionRange(cursor.position, cursor.position)
     }
     wantedCursor.current = null
@@ -63,7 +65,7 @@ export function useFileInsertion(options: FileInsertionOptions) {
       setErrors(['Wait for the current file import or cancel it before adding more files.'])
       return true
     }
-    const selectionStart = field.selectionStart ?? start.value.length
+    const selectionStart = field.selectionStart ?? field.value.length
     const selectionEnd = field.selectionEnd ?? selectionStart
     const startRevision = revision.current
     const controller = new AbortController()
@@ -80,17 +82,18 @@ export function useFileInsertion(options: FileInsertionOptions) {
       if (!result.text || current.inputRef.current !== field || field.disabled || field.readOnly) return
       const value = field.value
       // An edit during extraction invalidates the saved range, not the imported text.
-      const unchanged = revision.current === startRevision && value === start.value
+      const unchanged = revision.current === startRevision && value === (start.displayValue ?? start.value)
       const from = unchanged ? selectionStart : value.length
       const to = unchanged ? selectionEnd : value.length
-      const next = current.multiline === false
-        ? insertSingleLine(value, result.text, from, to)
-        : insertFileText(value, result.text, from, to)
+      const next: { value: string; cursor: number; displayValue?: string } = current.insert
+        ? current.insert(value, result.text, from, to)
+        : (current.multiline === false ? insertSingleLine : insertFileText)(value, result.text, from, to)
+
       if (field.maxLength >= 0 && next.value.length > field.maxLength) {
         setErrors([...result.errors, 'The imported text does not fit in this field.'])
         return
       }
-      wantedCursor.current = { value: next.value, position: next.cursor }
+      wantedCursor.current = { value: next.displayValue ?? next.value, position: next.cursor }
       current.onChange?.(next.value, next.cursor)
     }).catch(() => {
       if (job.current === controller) setErrors(['Could not insert the selected files.'])

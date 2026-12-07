@@ -2,6 +2,7 @@ import { createNativeHostSessionInstaller } from './nativeHostSession.js'
 import { TerminalService } from '../server/terminal/terminalService.js'
 import { readHostExecutionPreferences, saveHostExecutionPreferences, importHostExecutionPreferences } from '../server/hostExecutionStore.js'
 import { getHostPromptStore } from '../server/hostPromptStore.js'
+import { ensureProviderModelsFile } from '../server/providerModelRegistry.js'
 import { getAuthManager, publicAuthState, disconnectAuth, importLegacyRenderer } from '../server/auth/runtime.js'
 import Conf from 'conf'
 import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, screen, shell, Tray, webContents } from 'electron'
@@ -1344,6 +1345,11 @@ function mainWindowHandle(channel: string, handler: (...args: any[]) => any): vo
     return handler(event, ...args)
   })
 }
+mainWindowHandle('provider-models:open-file', async () => {
+  const file = await ensureProviderModelsFile(app.getPath('userData'))
+  const error = await shell.openPath(file)
+  if (error) throw new Error(error)
+})
 mainWindowHandle('network-binding:read', () => getNetworkBindingStatus())
 mainWindowHandle('network-binding:save', (_event, raw: unknown) => {
   try {

@@ -52,6 +52,7 @@ import { registerHeadlessServerRoutes, stopHeadlessSessions } from './headlessSe
 import { registerBrowserUiRoutes } from './routes/browserUiRoutes.js'
 import { jsonCompressionMiddleware } from './responseCompression.js'
 import { setServerInternalOrigin } from './serverHost.js'
+import { createProviderModelRegistry } from './providerModelRegistry.js'
 import { attachChatErrorCode } from './headlessServer/providers/providerErrorFormatter.js'
 import {
   handleLspWebSocketUpgrade,
@@ -1711,7 +1712,9 @@ let browserTerminals: TerminalService | null = null
 
 // Setup Express app
 function setupServer() {
-  const corsPolicy = tryGetServerConfig()?.cors ?? { mode: 'permissive' as const, allowedOrigins: [] }
+  const config = tryGetServerConfig()
+  const providerModels = createProviderModelRegistry(config?.dataDir)
+  const corsPolicy = config?.cors ?? { mode: 'permissive' as const, allowedOrigins: [] }
   app.use(
     cors({
       origin: buildCorsOriginOption(corsPolicy),
@@ -1742,7 +1745,7 @@ function setupServer() {
 
   if (db) {
     registerToolsRoutes(app, db, statements)
-    registerHeadlessServerRoutes(app, { db, statements, orchestrator: toolOrchestrator })
+    registerHeadlessServerRoutes(app, { db, statements, orchestrator: toolOrchestrator, providerModels })
     registerClientChangeRoutes(app, db)
   }
   registerLocalOperationsRoutes(app)
@@ -1753,8 +1756,8 @@ function setupServer() {
   registerTerminalRoutes(app, browserTerminals)
 
   // OpenAI ChatGPT OAuth endpoints + callback-server lifecycle live in
-  // routes/openaiOAuthRoutes.ts.
-  registerOpenAiOAuthRoutes(app)
+  // routes/managedOAuthRoutes.ts.
+  registerOpenAiOAuthRoutes(app, providerModels)
 
   // Streaming-run + subagent-run persistence routes live in routes/runStateRoutes.ts.
   registerRunStateRoutes(app, { statements })

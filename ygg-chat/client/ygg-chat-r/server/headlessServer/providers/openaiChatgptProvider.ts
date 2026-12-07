@@ -7,6 +7,8 @@ const JWT_CLAIM_PATH = 'https://api.openai.com/auth'
 import type { ProviderTokenStore } from './tokenStore.js'
 import { CodexResponsesProvider, toCodexMessages } from './codex/index.js'
 import { normalizeOpenAIContextUsage, contextUsageBlock } from '../../../../../shared/contextUsage.js'
+import { normalizeOpenAIChatGPTModel, supportsOpenAIChatGPTMaxReasoning } from '../../../../../shared/openAIChatGPT.js'
+import { limitReasoningEffort } from '../../../../../shared/reasoningLevel.js'
 import { buildToolNameMap, sanitizeToolResultContentForModel } from './toolResultSanitizer.js'
 import { attachPartialOutput } from './providerTypes.js'
 import type {
@@ -53,10 +55,7 @@ interface RefreshedTokenPayload {
   accountId: string
 }
 
-export function normalizeOpenAIChatGPTModel(model: string): string {
-  // Normalize display labels without substituting a different model.
-  return (model || '').trim().replace(/^openaichatgpt\//i, '').toLowerCase().replace(/\s+/g, '-')
-}
+export { normalizeOpenAIChatGPTModel }
 
 function shouldUseGPT53StrictTextAssembly(model: string): boolean {
   return normalizeOpenAIChatGPTModel(model) === 'gpt-5.3-codex'
@@ -2088,11 +2087,14 @@ export class OpenAiChatgptProvider implements HeadlessProvider {
     // turnContext (toolLoopService.ts sets it there from ChatOrchestrator /
     // SubagentRunService). The old read was therefore always undefined and the
     // Codex provider never received a reasoning effort.
-    const reasoningEffort = input.turnContext?.reasoningConfig?.effort
+    const requestedEffort = input.turnContext?.reasoningConfig?.effort
+    const reasoningEffort = requestedEffort === 'max'
+      ? limitReasoningEffort(requestedEffort, supportsOpenAIChatGPTMaxReasoning(model))
+      : requestedEffort
     const codexProvider = new CodexResponsesProvider({
       auth,
       reasoningEffort:
-        reasoningEffort === 'minimal' || reasoningEffort === 'low' || reasoningEffort === 'medium' || reasoningEffort === 'high' || reasoningEffort === 'xhigh'
+        reasoningEffort === 'minimal' || reasoningEffort === 'low' || reasoningEffort === 'medium' || reasoningEffort === 'high' || reasoningEffort === 'xhigh' || reasoningEffort === 'max'
           ? reasoningEffort
           : undefined,
     })

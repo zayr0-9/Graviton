@@ -75,9 +75,13 @@ const resolveSubagentDefaults = (
   const providerNameForResolution = configuredProvider || callerProviderName || null
 
   const resolvedProvider = resolveInheritedSubagentProvider(providerNameForResolution)
-  const rawModel =
-    configuredModel || resolveModelFromCache(queryClient, providerNameForResolution) || DEFAULT_SUBAGENT_MODEL
-  const model = normalizeSubagentModelName(rawModel, providerNameForResolution) || rawModel
+  const selectedModel = configuredModel || resolveModelFromCache(queryClient, providerNameForResolution)
+  const rawModel = selectedModel || DEFAULT_SUBAGENT_MODEL
+  // Catalog selections and explicitly configured canonical ChatGPT IDs must not
+  // pass through the legacy display-label rules (which can truncate new IDs).
+  const model = selectedModel && resolvedProvider === 'openaichatgpt' && /^[a-z0-9][a-z0-9._-]*$/.test(rawModel)
+    ? rawModel
+    : normalizeSubagentModelName(rawModel, providerNameForResolution) || rawModel
 
   if (!resolvedProvider) return { provider: 'openaichatgpt', model }
 

@@ -110,6 +110,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   sync: {
     status: () => ipcRenderer.invoke('sync:status'),
   },
+  providerModels: {
+    openFile: () => ipcRenderer.invoke('provider-models:open-file'),
+  },
   networkBinding: {
     read: () => ipcRenderer.invoke('network-binding:read'),
     save: (binding: unknown) => ipcRenderer.invoke('network-binding:save', binding),

@@ -9,7 +9,6 @@ import type { ProviderTokenStore } from './tokenStore.js'
 import { generateWithHyperProvider, normalizeBearer } from './hyperRouterAdapter.js'
 
 export const DEFAULT_DEEPSEEK_MODEL = 'deepseek-flash'
-export const DEEPSEEK_MODELS = ['deepseek-flash', 'deepseek-v4-pro']
 
 interface HyperRouterDeepSeekProviderDeps {
   tokenStore?: ProviderTokenStore

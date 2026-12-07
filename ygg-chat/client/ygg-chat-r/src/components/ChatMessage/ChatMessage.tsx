@@ -58,6 +58,7 @@ import { partitionAgentItems, getAgentProgress, buildStreamRenderItems, trailing
 import { MessageActions } from './MessageActions'
 import { placeTouchSelectionMenu, type SelectionRect, type SettledSelection } from './touchSelectionMenu'
 import { useTouchSelectionMenu } from './useTouchSelectionMenu'
+import { recordSentMessage } from '../ChatPane/sentMessageHistory'
 import { submitMessageDraft } from './messageSubmission'
 import { DisclosurePanel, DisclosureRow } from './messagePrimitives'
 import { getCompactionPlaceholder, isHiddenCompactionMessage } from '../../features/chats/summaryPresentation'
@@ -726,6 +727,7 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
       if (onEdit && trimmedContent !== visibleContent) {
         const newContentBlocks = hasEditableBlocks ? editableTextToContentBlocks(trimmedContent) : undefined
         onEdit(id, appendAttachedImagePathMetadata(trimmedContent, extractAttachedImagePaths(content)), newContentBlocks)
+        recordSentMessage(editContent)
       }
       dispatch(chatSliceActions.editingBranchSet(false))
       setEditingState(false)
@@ -750,7 +752,7 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
       const trimmedContent = latest.editContent.trim()
       const newContentBlocks = hasEditableBlocks ? editableTextToContentBlocks(trimmedContent) : undefined
       const submitBranch = latest.onBranch
-      submitMessageDraft(latest.branchSubmissionDisabled,
+      submitMessageDraft(latest.editContent, latest.branchSubmissionDisabled,
         submitBranch && (() => submitBranch(id, appendAttachedImagePathMetadata(trimmedContent, extractAttachedImagePaths(content)), newContentBlocks)),
         () => {
           dispatch(chatSliceActions.editingBranchSet(false))
@@ -881,9 +883,8 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
     const handleSendExplainInput = () => {
       if (onExplainFromSelection && selectedText && explainInputValue.trim()) {
         const branchContent = `${explainInputValue.trim()}\n\nSelected text:\n\`\`\`\n${selectedText}\n\`\`\``
-        submitMessageDraft(branchSubmissionDisabled || explainSubmissionDisabled, () => onExplainFromSelection(id, branchContent), () => {
-          setExplainInputClosing(true)
-        })
+        submitMessageDraft(explainInputValue, branchSubmissionDisabled || explainSubmissionDisabled,
+          () => onExplainFromSelection(id, branchContent), () => setExplainInputClosing(true))
       }
     }
 

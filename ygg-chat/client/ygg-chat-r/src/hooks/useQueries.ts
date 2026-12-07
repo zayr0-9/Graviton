@@ -26,7 +26,8 @@ import {
   type BranchDebugData,
 } from '../features/chats/branchDebug'
 import { fetchLmStudioModels } from '../features/chats/LMStudio'
-import { getOpenAIChatGPTModels } from '../features/chats/chatgptAccount'
+import { resolveRegistryProvider } from '../../../../shared/providerModels'
+import { fetchProviderModels, findModelByIdentity, getStoredCatalogSelectionName, resolveCatalogModelSelection, saveCatalogSelection } from '../features/chats/providerModelsClient'
 import type { Conversation } from '../features/conversations/conversationTypes'
 import { loadLocalUserSystemPrompts, USER_SYSTEM_PROMPTS_STORAGE_CHANGE_EVENT } from '../helpers/userSystemPromptStorage'
 import { PROVIDER_SETTINGS_CHANGE_EVENT } from '../helpers/providerSettingsStorage'
@@ -558,7 +559,7 @@ const getStoredSelectedModel = (): Model | null => {
  * Fetch models for a specific provider
  * Cache key: ['models', provider]
  *
- * Supports multiple providers: ollama, gemini, anthropic, openai, openrouter, lmstudio
+ * Static provider catalogs come from the host; Claude Code and live discovery keep their own sources.
  * Automatically deduplicates requests and caches results
  *
  * Returns: { models: Model[], default: Model, selected: Model }
@@ -568,31 +569,28 @@ export function useModels(provider: string | null) {
   const { userId } = useAuth()
   void userId
   const queryClient = useQueryClient()
+  const registryProvider = resolveRegistryProvider(provider)
 
   useEffect(() => {
-    if (!provider) return
-    const normalized = provider.trim().toLowerCase().replace(/\s+/g, '')
-    if (normalized !== 'openai(chatgpt)' && normalized !== 'openaichatgpt' && normalized !== 'openai') return
+    if (registryProvider !== 'openaichatgpt') return
 
     const handleProviderSettingsChange = () => {
       void queryClient.invalidateQueries({ queryKey: ['models', provider] })
     }
     window.addEventListener(PROVIDER_SETTINGS_CHANGE_EVENT, handleProviderSettingsChange)
     return () => window.removeEventListener(PROVIDER_SETTINGS_CHANGE_EVENT, handleProviderSettingsChange)
-  }, [provider, queryClient])
+  }, [provider, queryClient, registryProvider])
 
   return useQuery({
     queryKey: ['models', provider],
-    queryFn: async () => {
-      // console.log(
-      //   '[useModels] queryFn EXECUTING for provider:',
-      //   provider,
-      //   '- This indicates a refetch/fetch is happening'
-      // )
+    queryFn: async ({ signal }) => {
       if (!provider) throw new Error('Provider is required')
+      if (registryProvider) {
+        const { providers } = await fetchProviderModels(signal)
+        return resolveCatalogModelSelection(providers[registryProvider], getStoredCatalogSelectionName(registryProvider))
+      }
 
-      const normalizedProvider = provider.toLowerCase()
-      const normalizedSlug = normalizedProvider.replace(/\s+/g, '')
+      const normalizedSlug = provider.toLowerCase().replace(/\s+/g, '')
 
       if (isClaudeProvider(provider)) {
         const models = CLAUDE_MODELS.map(name => ({ ...stringToModel(name), contextLength: CLAUDE_CONTEXT_LENGTH,
@@ -633,103 +631,13 @@ export function useModels(provider: string | null) {
         }
       }
 
-      if (normalizedSlug === 'z.ai/glm' || normalizedSlug === 'zai/glm' || normalizedSlug === 'zai' || normalizedSlug === 'glm') {
-        const models = ['glm-5.1', 'glm-4.6'].map(name => ({
-          ...stringToModel(name),
-          contextLength: 128000,
-          inputTokenLimit: 128000,
-          outputTokenLimit: 8192,
-          thinking: true,
-        }))
-        const defaultModel = models[0] || stringToModel('glm-5.1')
-        const storedSelection = getStoredSelectedModel()
-        const selectedModel = storedSelection
-          ? models.find(m => m.name === storedSelection.name) || defaultModel
-          : defaultModel
-
-        return {
-          models,
-          default: defaultModel,
-          selected: selectedModel,
-        }
-      }
-
-      if (normalizedSlug === 'deepseek') {
-        // Current DeepSeek API ids (deepseek-flash = V4.1-Flash); 1M context, 384K max output.
-        // Text only: the Hyper Router DeepSeek adapter sends string content.
-        const models = ['deepseek-flash', 'deepseek-v4-pro'].map(name => ({
-          ...stringToModel(name),
-          contextLength: 1048576,
-          inputTokenLimit: 1048576,
-          outputTokenLimit: 393216,
-          maxCompletionTokens: 393216,
-          thinking: true,
-        }))
-        const defaultModel = models[0]
-        const storedSelection = getStoredSelectedModel()
-        const selectedModel = storedSelection ? models.find(m => m.name === storedSelection.name) || defaultModel : defaultModel
-
-        return {
-          models,
-          default: defaultModel,
-          selected: selectedModel,
-        }
-      }
-
-      if (
-        normalizedSlug === 'bedrock' ||
-        normalizedSlug === 'awsbedrock' ||
-        normalizedSlug === 'aws/bedrock' ||
-        normalizedSlug === 'aws-bedrock' ||
-        normalizedSlug === 'amazonbedrock' ||
-        normalizedSlug === 'amazon-bedrock' ||
-        normalizedSlug === 'amazon/bedrock'
-      ) {
-        const models = [
-          'anthropic.claude-3-5-sonnet-20241022-v2:0',
-          'anthropic.claude-3-5-haiku-20241022-v1:0',
-          'anthropic.claude-3-sonnet-20240229-v1:0',
-          'anthropic.claude-3-haiku-20240307-v1:0',
-        ].map(name => ({
-          ...stringToModel(name),
-          contextLength: 200000,
-          inputTokenLimit: 200000,
-          outputTokenLimit: 8192,
-          thinking: false,
-        }))
-        const defaultModel = models[0] || stringToModel('anthropic.claude-3-5-sonnet-20241022-v2:0')
-        const storedSelection = getStoredSelectedModel()
-        const selectedModel = storedSelection ? models.find(m => m.name === storedSelection.name) || defaultModel : defaultModel
-
-        return {
-          models,
-          default: defaultModel,
-          selected: selectedModel,
-        }
-      }
-
-      // OpenAI ChatGPT - local models (uses user's ChatGPT Plus/Pro subscription)
-      if (normalizedSlug === 'openai(chatgpt)' || normalizedSlug === 'openaichatgpt') {
-        const models = getOpenAIChatGPTModels() as Model[]
-        const defaultModel = models[0] || stringToModel('gpt-5.6-sol')
-
-        const storedSelection = getStoredSelectedModel()
-        const selectedModel = storedSelection ? models.find(m => m.name === storedSelection.name) || defaultModel : defaultModel
-
-        return {
-          models,
-          default: defaultModel,
-          selected: selectedModel,
-        }
-      }
-
       throw new Error(`Unknown provider "${provider}".`)
     },
     enabled: !!provider && !!userId,
-    staleTime: 5 * 60 * 1000, // 5 minutes - models don't change frequently
-    refetchOnMount: false, // Don't refetch on component mount if cache exists
-    refetchOnReconnect: false,
-    refetchOnWindowFocus: false, // Don't refetch when user switches tabs
+    staleTime: 5 * 60 * 1000,
+    refetchOnMount: registryProvider ? 'always' : false,
+    refetchOnReconnect: registryProvider ? 'always' : false,
+    refetchOnWindowFocus: registryProvider ? 'always' : false,
   })
 }
 
@@ -915,7 +823,9 @@ export function useSelectModel() {
   return useMutation({
     mutationFn: async ({ provider, model }: { provider: string; model: Model }) => {
       // Persist to localStorage
-      localStorage.setItem('selectedModel', JSON.stringify(model))
+      const registryProvider = resolveRegistryProvider(provider)
+      if (registryProvider) saveCatalogSelection(registryProvider, model)
+      else localStorage.setItem('selectedModel', JSON.stringify(model))
       return { provider, model }
     },
     onSuccess: ({ provider, model }) => {
@@ -925,10 +835,8 @@ export function useSelectModel() {
         if (!oldData) {
           return oldData
         }
-        return {
-          ...oldData,
-          selected: model,
-        }
+        const current = resolveRegistryProvider(provider) ? findModelByIdentity(oldData.models, model.id || model.name) : model
+        return current ? { ...oldData, selected: current } : oldData
       })
 
       // Verify the update
@@ -946,7 +854,7 @@ export function useSelectModel() {
 export function useSelectedModel(provider: string | null, modelName?: string | null) {
   const { data } = useModels(provider)
   // A saved but unavailable model must not silently send using a different model.
-  return modelName ? data?.models.find(model => model.name === modelName) ?? null : data?.selected || null
+  return modelName ? findModelByIdentity(data?.models ?? [], modelName) ?? null : data?.selected || null
 }
 
 /**

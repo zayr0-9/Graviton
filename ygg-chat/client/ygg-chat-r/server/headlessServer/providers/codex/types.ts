@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '../../../../../../shared/reasoningLevel.js'
 import type { ReadableStreamReadResult } from '../webStreamTypes.js'
 import type {
   ProviderGenerateInput,
@@ -44,7 +45,7 @@ export type CodexProviderOptions = {
   userAgent?: string
   transport?: CodexResponsesTransport
   fetch?: typeof fetch
-  reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
+  reasoningEffort?: 'minimal' | ReasoningEffort
   reasoningSummary?: 'auto' | 'concise' | 'detailed' | null
 }
 

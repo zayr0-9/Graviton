@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { Eye, Maximize2, Minus, Pencil, Plus, Save, X } from 'lucide-react'
+import { Maximize2, Minus, Plus, Save, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { localApi } from '../../utils/api'
 import { MarkdownContent } from '../MarkdownContent/MarkdownContent'
+import { MarkdownEditToggle } from '../MarkdownContent/MarkdownEditToggle'
 import { useMotionPreferences } from '../motion'
 import {
   getMarkdownThemeVars,
@@ -251,16 +252,14 @@ export const PlanMdToolView: React.FC<PlanMdToolViewProps> = ({ args, result, cl
                 {path && <p className='mt-1 truncate font-mono text-[10px] text-neutral-400 dark:text-neutral-500' title={path}>{path}</p>}
               </div>
               <div className='flex shrink-0 items-center gap-2'>
-                {!readOnly && <button
-                  type='button'
-                  onClick={() => setIsEditing(value => !value)}
-                  className={`${iconButtonClass} ${isEditing ? 'bg-blue-50 text-blue-700 dark:bg-orange-500/15 dark:text-orange-100' : ''}`}
-                  title={isEditing ? 'Preview rendered plan' : 'Edit raw Markdown'}
-                  aria-label={isEditing ? 'Preview rendered plan' : 'Edit raw Markdown'}
-                  aria-pressed={isEditing}
-                >
-                  {isEditing ? <Eye size={18} strokeWidth={2.25} aria-hidden='true' /> : <Pencil size={18} strokeWidth={2.25} aria-hidden='true' />}
-                </button>}
+                {!readOnly && (
+                  <MarkdownEditToggle
+                    isEditing={isEditing}
+                    onToggle={() => setIsEditing(value => !value)}
+                    editLabel='Edit raw Markdown'
+                    previewLabel='Preview rendered plan'
+                  />
+                )}
                 <button
                   ref={closeButtonRef}
                   type='button'

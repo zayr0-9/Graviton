@@ -1,4 +1,5 @@
 import { isClaudeProvider } from '../../../../../shared/claudeProvider'
+import { allowsMaxReasoning } from '../../../../../shared/reasoningLevel'
 import { resolveComposerToolApproval } from '../../features/chats/branchToolApproval'
 import { newClientId } from '../../helpers/clientId'
 import { readChatDisplayName } from '../../helpers/chatDisplayName'
@@ -150,6 +151,7 @@ export function ParallelChatPane({
   } | null>(null)
   const [think, setThink] = useState(false)
   const [reasoningConfig, setReasoningConfig] = useState<ReasoningConfig>({ effort: 'medium' })
+  const allowMaxReasoning = allowsMaxReasoning(providers.currentProvider, selectedModel?.id)
 
   useEffect(() => {
     targetGenerationRef.current += 1
@@ -186,7 +188,7 @@ export function ParallelChatPane({
   const [queueSubmitting, setQueueSubmitting] = useState(false)
   const queueSubmittingRef = useRef(false)
   const queue = useAppSelector(state => streamId ? state.chat.messageQueues?.[streamId] : undefined)
-  const canSend = hasDraft && !queueSubmitting && !fileInsertionPending
+  const canSend = hasDraft && !queueSubmitting && !fileInsertionPending && (streamActive || !!selectedModel)
   useEffect(() => {
     if (streamActive && streamId) void dispatch(loadMessageQueue({ conversationId: target.conversationId, streamId }))
     else setComposerNotice(null)
@@ -263,6 +265,7 @@ export function ParallelChatPane({
       return
     }
 
+    if (!selectedModel) return
     const parent = path[path.length - 1] ?? target.messageId
     const sendGeneration = targetGenerationRef.current
     const nextStreamId = generateStreamId('branch')
@@ -284,7 +287,7 @@ export function ParallelChatPane({
         repeatNum: 1,
         think,
         reasoningConfig: think ? reasoningConfig : undefined,
-        // Recorded on the branch so the primary composer shows the level this pane used.
+        // Recorded on the branch so the primary composer shows the level this pane chose.
         reasoningLevel: think ? reasoningConfig.effort : 'off',
         operationMode,
         streamId: nextStreamId,
@@ -311,7 +314,7 @@ export function ParallelChatPane({
       .finally(() => {
         if (targetGenerationRef.current === sendGeneration) setPendingStreamId(null)
       })
-  }, [dispatch, lineageId, messages, operationMode, path, reasoningConfig, streamActive, streamId, target.conversationId, target.messageId, think, providers.currentProvider, transcriptLineageId])
+  }, [dispatch, lineageId, messages, operationMode, path, reasoningConfig, selectedModel, streamActive, streamId, target.conversationId, target.messageId, think, providers.currentProvider, transcriptLineageId])
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     userScrolledRef.current = false
@@ -355,7 +358,7 @@ export function ParallelChatPane({
             <Settings className='h-5 w-5' strokeWidth={2.25} aria-hidden='true' />
           </button>
           <span className='min-w-0 truncate px-2 text-xs text-neutral-500 dark:text-neutral-400'>
-            {providers.currentProvider || 'Provider'} · {selectedModel?.name || 'Select model'}
+            {providers.currentProvider || 'Provider'} · {selectedModel?.displayName || selectedModel?.name || (branchSelection?.model ? 'Model unavailable' : 'Select model')}
           </span>
         </div>
       }
@@ -364,6 +367,7 @@ export function ParallelChatPane({
           supported={Boolean(selectedModel?.thinking)}
           level={think || isClaudeProvider(providers.currentProvider) ? reasoningConfig.effort : 'off'}
           allowOff={!isClaudeProvider(providers.currentProvider)}
+          allowMax={allowMaxReasoning}
           onLevelChange={level => {
             if (level === 'off') {
               setThink(false)
