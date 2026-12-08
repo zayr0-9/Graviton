@@ -9,10 +9,6 @@ vi.mock('../../helpers/operationModePromptStorage', () => ({
   getSubagentModePrompt: vi.fn(() => ({ prompt: 'DEFAULT PROMPT' })),
 }))
 
-vi.mock('../../helpers/subagentModelNames', () => ({
-  normalizeSubagentModelName: vi.fn((model: string) => model),
-}))
-
 const settings = {
   enabledTools: ['read_file', 'ripgrep'],
   orchestratorEnabled: true,
@@ -150,7 +146,7 @@ describe('executeSubagentCall request building', () => {
       prompt: 'do it',
       systemPrompt: 'DEFAULT PROMPT\n\nbe terse',
       provider: 'openaichatgpt',
-      modelName: 'gpt-5.6-sol',
+      modelName: 'gpt-6-sol',
       maxTurns: 42,
       reasoningEffort: 'high',
       operationMode: 'execute',
@@ -160,6 +156,18 @@ describe('executeSubagentCall request building', () => {
     // Settings-enabled tools intersected with available; excludes 'subagent' and always includes multi_call.
     expect(capturedBody.tools).toEqual(['read_file', 'ripgrep', 'multi_call'])
     expect(capturedBody.temperature).toBe(0.5)
+  })
+
+  it.each(['gpt-6-sol-fast', 'gpt-5.7-sol'])('sends an explicitly configured ChatGPT model ID verbatim: %s', async modelName => {
+    settings.defaultProvider = 'OpenAI (ChatGPT)'
+    settings.defaultModel = modelName
+    let body: any
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body))
+      return sseResponse([ev({ type: 'complete', result: 'ok' })])
+    }))
+    await executeSubagentCall({ id: 'model', arguments: { prompt: 'Scout' } }, baseContext())
+    expect(body).toMatchObject({ provider: 'openaichatgpt', modelName })
   })
 
   it('uses requested tools in orchestrator mode, bypassing the enabled flag', async () => {

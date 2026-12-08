@@ -307,7 +307,12 @@ OpenRouter (your own key):
 
 Models discovery:
 
-- `GET /api/provider-auth/models?userId=...`
+- `GET /api/host/provider-models` → effective static catalog (`{ providers, warning }`), keyed by provider, including its ordered models and preferred default model ID.
+- `GET /api/provider-auth/models?userId=...` → compatible provider catalog summary (model IDs).
+- `GET /api/openai/models` → compatible ChatGPT model list.
+- `GET /api/provider-auth/openrouter-byok/models` → live OpenRouter list.
+
+See [Provider models](../../../../docs/provider-models.md) for the host JSON overrides.
 
 OAuth helper routes (on local server):
 

@@ -143,3 +143,11 @@ Member ids of messages deleted later are filtered out on read and write; rows ar
 | Version | Name | Change | Why | Added |
 | --- | --- | --- | --- | --- |
 | 14 | `transcript_revisions` | Adds a revision stack keyed by lineage and target message, cascaded on deletion, with a lineage/target/ID index. | Display approved, undoable transcript patches without changing shared ancestors or provider replay. | 2026-11-25 |
+
+## Sidebar chat search (v15)
+
+| Version | Name | Change | Why | Added |
+| --- | --- | --- | --- | --- |
+| 15 | `chat_message_search` | Backfills a separate FTS5 index of user/assistant message text and notes across all turns, with incremental triggers. | Search past the opening prompt without changing the top-level preview or note indexes. | 2026-12-08 |
+
+The derived index is keyed by message rowid. Rebuild it with `rebuildChatMessageSearch` if maintenance ever renumbers message rowids. No transcript rows are rewritten.

@@ -4,6 +4,7 @@ import type { Server } from 'node:http'
 import { tryGetServerConfig } from '../serverHost.js'
 import { acceptCodexSession, getAuthManager } from '../auth/runtime.js'
 import { jwtMetadata } from '../auth/refreshAdapters.js'
+import { createProviderModelRegistry, type ProviderModelRegistry } from '../providerModelRegistry.js'
 
 const CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann'
 const REDIRECT_URI = 'http://localhost:1455/auth/callback'
@@ -59,7 +60,7 @@ export function stopOpenAiOAuth(): void {
   callbackServer = null
   flows.clear()
 }
-export function registerOpenAiOAuthRoutes(app: Express): void {
+export function registerOpenAiOAuthRoutes(app: Express, providerModels: ProviderModelRegistry = createProviderModelRegistry()): void {
   if (cleanup) clearInterval(cleanup)
   cleanup = setInterval(() => { for (const [id, flow] of flows) if (flow.createdAt < Date.now() - 600_000) flows.delete(id) }, 60_000)
   cleanup.unref?.()
@@ -88,14 +89,12 @@ export function registerOpenAiOAuthRoutes(app: Express): void {
   })
   app.post('/api/openai/auth/refresh', (_req, res) => { res.status(410).json({ error: 'Credentials are server-owned. Refresh is automatic.' }) })
   app.get('/auth/callback', callback)
-  app.get('/api/openai/models', (_req, res) => {
-    const configured = Number(process.env.YGG_OPENAI_CHATGPT_MAX_CONTEXT_TOKENS)
-    const contextLength = Number.isFinite(configured) && configured > 0 ? Math.max(1000, Math.min(2_000_000, Math.floor(configured))) : 258_000
-    const models = ['gpt-6-sol', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-5.6-terra', 'gpt-5.5'].map(id => ({
-      id, name: id, displayName: id, description: id, contextLength, maxCompletionTokens: 128000,
-      version: 'chatgpt', inputTokenLimit: contextLength, outputTokenLimit: 128000,
-      promptCost: 0, completionCost: 0, requestCost: 0, thinking: true, supportsImages: true, supportsWebSearch: false,
-      supportsStructuredOutputs: true, inputModalities: ['text', 'image'], outputModalities: ['text'],
+  app.get('/api/openai/models', async (_req, res) => {
+    const { providers } = await providerModels.read()
+    // Keep the legacy contract (notably name === id) for existing API callers.
+    const models = providers.openaichatgpt.models.map(({ defaultTemperature: _temperature,
+      defaultTopP: _topP, defaultFrequencyPenalty: _penalty, topProviderContextLength: _topContext, ...model }) => ({
+      ...model, name: model.id,
     }))
     res.json({ models })
   })

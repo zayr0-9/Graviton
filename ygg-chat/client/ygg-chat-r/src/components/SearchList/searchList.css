@@ -52,6 +52,11 @@ button.search-list-control:hover,
   color: var(--search-hover-text, var(--cloud-active-text));
 }
 
+.search-list-filter[aria-pressed='true'] {
+  background: var(--cloud-active-bg);
+  color: var(--cloud-active-text);
+}
+
 .search-list-result:hover {
   background: var(--search-hover-bg, var(--cloud-field));
 }

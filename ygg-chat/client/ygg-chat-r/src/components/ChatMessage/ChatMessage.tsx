@@ -56,8 +56,10 @@ import { HookActivityCard } from './HookActivityCard'
 import { AgentSteps } from './AgentSteps'
 import { partitionAgentItems, getAgentProgress, buildStreamRenderItems, trailingAgentGroupKey, type StreamRenderItem } from './agentActivity'
 import { MessageActions } from './MessageActions'
+import { selectionToMarkdown } from './selectionMarkdown'
 import { placeTouchSelectionMenu, type SelectionRect, type SettledSelection } from './touchSelectionMenu'
 import { useTouchSelectionMenu } from './useTouchSelectionMenu'
+import { recordSentMessage } from '../ChatPane/sentMessageHistory'
 import { submitMessageDraft } from './messageSubmission'
 import { DisclosurePanel, DisclosureRow } from './messagePrimitives'
 import { getCompactionPlaceholder, isHiddenCompactionMessage } from '../../features/chats/summaryPresentation'
@@ -523,14 +525,18 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
     const [contextMenuOpen, setContextMenuOpen] = useState(false)
     const [contextMenuPosition, setContextMenuPosition] = useState<{ x: number; y: number } | null>(null)
     const [selectedText, setSelectedText] = useState<string>('')
+    const selectionCopyRef = useRef<{ text: string; markdown: string } | null>(null)
+    const [copiedSelection, setCopiedSelection] = useState<'plain' | 'markdown' | null>(null)
     const floatingActionsRef = useRef<HTMLDivElement | null>(null)
     // Touch selection menus anchor to the settled selection, not the long-press point.
     const [touchMenuAnchor, setTouchMenuAnchor] = useState<SelectionRect | null>(null)
-    const [touchMenuPlacement, setTouchMenuPlacement] = useState<{ left: number; top: number } | null>(null)
+    const [selectionMenuPlacement, setSelectionMenuPlacement] = useState<{ left: number; top: number } | null>(null)
     const showTouchSelectionMenu = useCallback((selection: SettledSelection) => {
+      selectionCopyRef.current = { text: selection.text, markdown: '' }
+      setCopiedSelection(null)
       setSelectedText(selection.text)
       setTouchMenuAnchor(selection.rect)
-      setTouchMenuPlacement(null)
+      setSelectionMenuPlacement(null)
       setContextMenuOpen(true)
     }, [])
     const hideTouchSelectionMenu = useCallback(() => setContextMenuOpen(false), [])
@@ -726,6 +732,7 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
       if (onEdit && trimmedContent !== visibleContent) {
         const newContentBlocks = hasEditableBlocks ? editableTextToContentBlocks(trimmedContent) : undefined
         onEdit(id, appendAttachedImagePathMetadata(trimmedContent, extractAttachedImagePaths(content)), newContentBlocks)
+        recordSentMessage(editContent)
       }
       dispatch(chatSliceActions.editingBranchSet(false))
       setEditingState(false)
@@ -750,7 +757,7 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
       const trimmedContent = latest.editContent.trim()
       const newContentBlocks = hasEditableBlocks ? editableTextToContentBlocks(trimmedContent) : undefined
       const submitBranch = latest.onBranch
-      submitMessageDraft(latest.branchSubmissionDisabled,
+      submitMessageDraft(latest.editContent, latest.branchSubmissionDisabled,
         submitBranch && (() => submitBranch(id, appendAttachedImagePathMetadata(trimmedContent, extractAttachedImagePaths(content)), newContentBlocks)),
         () => {
           dispatch(chatSliceActions.editingBranchSet(false))
@@ -871,7 +878,19 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
         Boolean(container) &&
         Boolean((anchorNode && container?.contains(anchorNode)) || (focusNode && container?.contains(focusNode)))
       const text = selectionInsideMessage ? rawText.trim() : ''
-
+      // Capture now: interacting with a portaled control can clear the native selection, and
+      // streaming/virtualization can replace its DOM nodes before the user clicks Copy.
+      let markdown = ''
+      if (text && selection?.rangeCount) {
+        try {
+          markdown = selectionToMarkdown(selection.getRangeAt(0))
+        } catch (error) {
+          console.warn('Failed to format the selection as Markdown:', error)
+        }
+      }
+      selectionCopyRef.current = text ? { text, markdown: markdown || text } : null
+      setCopiedSelection(null)
+      setSelectionMenuPlacement(null)
       setSelectedText(text)
       setContextMenuPosition({ x: e.clientX, y: e.clientY })
       setContextMenuOpen(true)
@@ -881,9 +900,8 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
     const handleSendExplainInput = () => {
       if (onExplainFromSelection && selectedText && explainInputValue.trim()) {
         const branchContent = `${explainInputValue.trim()}\n\nSelected text:\n\`\`\`\n${selectedText}\n\`\`\``
-        submitMessageDraft(branchSubmissionDisabled || explainSubmissionDisabled, () => onExplainFromSelection(id, branchContent), () => {
-          setExplainInputClosing(true)
-        })
+        submitMessageDraft(explainInputValue, branchSubmissionDisabled || explainSubmissionDisabled,
+          () => onExplainFromSelection(id, branchContent), () => setExplainInputClosing(true))
       }
     }
 
@@ -908,16 +926,22 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
       return () => window.clearTimeout(timer)
     }, [explainInputClosing, reducedMotion])
 
-    const handleCopySelection = async () => {
-      if (!selectedText) return
-      const ok = await copyRichText(selectedText)
+    const handleCopySelection = async (format: 'plain' | 'markdown') => {
+      const snapshot = selectionCopyRef.current
+      if (!snapshot) return
+      const ok = await copyRichText(format === 'markdown' ? snapshot.markdown : snapshot.text)
       if (ok) {
-        setCopied(true)
-        setTimeout(() => setCopied(false), 1500)
+        if (selectionCopyRef.current === snapshot) setCopiedSelection(format)
       } else {
         console.error('Failed to copy selection')
       }
     }
+
+    useEffect(() => {
+      if (!copiedSelection) return
+      const timer = window.setTimeout(() => setCopiedSelection(null), 1500)
+      return () => window.clearTimeout(timer)
+    }, [copiedSelection])
 
     const handleExplainSelection = (position?: { x: number; y: number }) => {
       if (!selectedText || !onExplainFromSelection) return
@@ -1072,6 +1096,8 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
 
     // Click outside / Escape handler for floating MessageActions
     const closeFloatingActions = useCallback(() => {
+      selectionCopyRef.current = null
+      setCopiedSelection(null)
       setContextMenuOpen(false)
       disarmTouchSelectionMenu()
     }, [disarmTouchSelectionMenu])
@@ -1086,13 +1112,26 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
         width: window.innerWidth,
         height: window.innerHeight,
       })
-      setTouchMenuPlacement(placement)
+      setSelectionMenuPlacement(placement)
       if (placement) {
         const center = { x: placement.left + size.width / 2, y: placement.top + size.height / 2 }
         setContextMenuPosition(center)
         explainInputPosition.current = center
       }
     }, [contextMenuOpen, touchMenuAnchor])
+
+    // Keep both halves of the mouse selection action accessible at the viewport edges.
+    useLayoutEffect(() => {
+      if (!contextMenuOpen || touchMenuAnchor || !selectedText || !contextMenuPosition) return
+      const menu = floatingActionsRef.current
+      if (!menu) return
+      const margin = 8
+      const { offsetWidth: width, offsetHeight: height } = menu
+      setSelectionMenuPlacement({
+        left: Math.max(margin, Math.min(contextMenuPosition.x - width / 2, window.innerWidth - width - margin)),
+        top: Math.max(margin, Math.min(contextMenuPosition.y - height / 2, window.innerHeight - height - margin)),
+      })
+    }, [contextMenuOpen, contextMenuPosition, selectedText, touchMenuAnchor])
     useEffect(() => {
       if (!contextMenuOpen) return
       const handleClickOutside = (event: MouseEvent) => {
@@ -1852,12 +1891,12 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
               ref={floatingActionsRef}
               className='fixed z-[400]'
               style={
-                touchMenuAnchor
+                touchMenuAnchor || hasSelection
                   ? {
-                      left: `${touchMenuPlacement?.left ?? 0}px`,
-                      top: `${touchMenuPlacement?.top ?? 0}px`,
-                      // Hidden until measured, or while the selection is scrolled out of view.
-                      visibility: touchMenuPlacement ? 'visible' : 'hidden',
+                      left: `${selectionMenuPlacement?.left ?? 0}px`,
+                      top: `${selectionMenuPlacement?.top ?? 0}px`,
+                      // Hidden until measured, or while a touch selection is scrolled out of view.
+                      visibility: selectionMenuPlacement ? 'visible' : 'hidden',
                     }
                   : {
                       left: `${contextMenuPosition!.x}px`,
@@ -1902,10 +1941,14 @@ const ChatMessageBody: React.FC<ChatMessageProps> = React.memo(
                 onCopySelection={
                   hasSelection
                     ? () => {
-                        void handleCopySelection()
+                        void handleCopySelection('plain')
                       }
                     : undefined
                 }
+                onCopySelectionMarkdown={
+                  hasSelection && !touchMenuAnchor ? () => { void handleCopySelection('markdown') } : undefined
+                }
+                copiedSelection={copiedSelection}
                 onExplainSelection={
                   hasSelection && onExplainFromSelection
                     ? (position?: { x: number; y: number }) => {

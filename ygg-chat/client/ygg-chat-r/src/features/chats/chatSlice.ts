@@ -372,6 +372,15 @@ export function streamShowsInView(state: ChatState, streamId?: string | null): b
   return true
 }
 
+function clearCallRequests<T extends { toolCallId?: string }>(requests: Record<string, T[]>, streamId: string, toolCallIds: string[]) {
+  const pending = requests[streamId]
+  if (!pending) return
+  const remaining = pending.filter(request => !request.toolCallId || !toolCallIds.includes(request.toolCallId))
+  if (remaining.length === pending.length) return
+  if (remaining.length) requests[streamId] = remaining
+  else delete requests[streamId]
+}
+
 function streamCanAdvanceSelection(state: ChatState, streamId?: string | null, targetMessageId?: MessageId): boolean {
   if (state.selection?.status === 'pending' || state.selection?.status === 'error') {
     const stream = streamId ? state.streaming.byId[streamId] : null
@@ -1931,7 +1940,12 @@ export const chatSlice = createSlice({
         return
       }
       state.toolCallPermissionRequest = action.payload
-      if (action.payload.streamId) state.toolPermissionRequestsByStream[action.payload.streamId] = action.payload
+      if (action.payload.streamId) {
+        const pending = state.toolPermissionRequestsByStream[action.payload.streamId] ??= []
+        const index = pending.findIndex(request => request.toolCallId === action.payload.toolCallId)
+        if (index < 0) pending.push(action.payload)
+        else pending[index] = action.payload
+      }
     },
 
     toolPermissionResponded: state => {
@@ -1945,7 +1959,12 @@ export const chatSlice = createSlice({
 
     operationModeUpgradeRequested: (state, action: PayloadAction<OperationModeUpgradeRequest>) => {
       state.operationModeUpgradeRequest = action.payload
-      if (action.payload.streamId) state.operationModeUpgradeRequestsByStream[action.payload.streamId] = action.payload
+      if (action.payload.streamId) {
+        const pending = state.operationModeUpgradeRequestsByStream[action.payload.streamId] ??= []
+        const index = pending.findIndex(request => request.toolCallId === action.payload.toolCallId)
+        if (index < 0) pending.push(action.payload)
+        else pending[index] = action.payload
+      }
     },
 
     operationModeUpgradeResponded: state => {
@@ -1971,15 +1990,26 @@ export const chatSlice = createSlice({
       if (state.planClarificationRequest?.streamId === action.payload) state.planClarificationRequest = null
     },
 
-    decisionSettled: (state, action: PayloadAction<{ streamId: string; toolCallId: string }>) => {
-      const { streamId, toolCallId } = action.payload
-      if (state.transcriptRevisionRequestsByStream?.[streamId]?.toolCallId === toolCallId) delete state.transcriptRevisionRequestsByStream[streamId]
-      if (state.toolPermissionRequestsByStream[streamId]?.toolCallId === toolCallId) delete state.toolPermissionRequestsByStream[streamId]
-      if (state.operationModeUpgradeRequestsByStream[streamId]?.toolCallId === toolCallId) delete state.operationModeUpgradeRequestsByStream[streamId]
-      if (state.planClarificationRequestsByStream[streamId]?.toolCallId === toolCallId) delete state.planClarificationRequestsByStream[streamId]
-      if (state.toolCallPermissionRequest?.streamId === streamId && state.toolCallPermissionRequest.toolCallId === toolCallId) state.toolCallPermissionRequest = null
-      if (state.operationModeUpgradeRequest?.streamId === streamId && state.operationModeUpgradeRequest.toolCallId === toolCallId) state.operationModeUpgradeRequest = null
-      if (state.planClarificationRequest?.streamId === streamId && state.planClarificationRequest.toolCallId === toolCallId) state.planClarificationRequest = null
+    decisionSettled: (state, action: PayloadAction<{
+      streamId: string; toolCallId: string; kind?: 'permission' | 'revision' | 'upgrade'
+    }>) => {
+      const { streamId, toolCallId, kind } = action.payload
+      // An HTTP acknowledgement may lag the next phase of the very same call (upgrade → permission).
+      if ((!kind || kind === 'revision') && state.transcriptRevisionRequestsByStream?.[streamId]?.toolCallId === toolCallId) {
+        delete state.transcriptRevisionRequestsByStream[streamId]
+      }
+      if (!kind || kind === 'permission') {
+        clearCallRequests(state.toolPermissionRequestsByStream, streamId, [toolCallId])
+        if (state.toolCallPermissionRequest?.streamId === streamId && state.toolCallPermissionRequest.toolCallId === toolCallId) state.toolCallPermissionRequest = null
+      }
+      if (!kind || kind === 'upgrade') {
+        clearCallRequests(state.operationModeUpgradeRequestsByStream, streamId, [toolCallId])
+        if (state.operationModeUpgradeRequest?.streamId === streamId && state.operationModeUpgradeRequest.toolCallId === toolCallId) state.operationModeUpgradeRequest = null
+      }
+      if (!kind) {
+        if (state.planClarificationRequestsByStream[streamId]?.toolCallId === toolCallId) delete state.planClarificationRequestsByStream[streamId]
+        if (state.planClarificationRequest?.streamId === streamId && state.planClarificationRequest.toolCallId === toolCallId) state.planClarificationRequest = null
+      }
     },
 
     decisionRequestsClearedForStream: (state, action: PayloadAction<string>) => {
@@ -2141,16 +2171,12 @@ export const chatSlice = createSlice({
 
     operationModeDecisionsCleared: (state, action: PayloadAction<{ streamId: string; toolCallIds: string[] }>) => {
       const { streamId, toolCallIds } = action.payload
-      const permission = state.toolPermissionRequestsByStream[streamId]
-      if (permission?.toolCallId && toolCallIds.includes(permission.toolCallId)) {
-        delete state.toolPermissionRequestsByStream[streamId]
-        if (state.toolCallPermissionRequest?.streamId === streamId) state.toolCallPermissionRequest = null
-      }
-      const upgrade = state.operationModeUpgradeRequestsByStream[streamId]
-      if (upgrade?.toolCallId && toolCallIds.includes(upgrade.toolCallId)) {
-        delete state.operationModeUpgradeRequestsByStream[streamId]
-        if (state.operationModeUpgradeRequest?.streamId === streamId) state.operationModeUpgradeRequest = null
-      }
+      clearCallRequests(state.toolPermissionRequestsByStream, streamId, toolCallIds)
+      clearCallRequests(state.operationModeUpgradeRequestsByStream, streamId, toolCallIds)
+      const permission = state.toolCallPermissionRequest
+      if (permission?.streamId === streamId && permission.toolCallId && toolCallIds.includes(permission.toolCallId)) state.toolCallPermissionRequest = null
+      const upgrade = state.operationModeUpgradeRequest
+      if (upgrade?.streamId === streamId && upgrade.toolCallId && toolCallIds.includes(upgrade.toolCallId)) state.operationModeUpgradeRequest = null
     },
 
     messageQueueUpdated: (state, action: PayloadAction<import('../../../../../shared/queuedMessages').MessageQueueSnapshot>) => {
@@ -2212,6 +2238,11 @@ export const chatSlice = createSlice({
       }
     },
 
+    streamProviderObserved: (state, action: PayloadAction<{ streamId: string; provider: string }>) => {
+      const stream = state.streaming.byId[action.payload.streamId]
+      if (stream) stream.provider = action.payload.provider
+    },
+
     /** The mode a run executes in, as reported by its `started` event. */
     streamOperationModeObserved: (state, action: PayloadAction<{ streamId: string; mode: OperationMode }>) => {
       const stream = state.streaming.byId[action.payload.streamId]
@@ -2248,8 +2279,6 @@ export const chatSlice = createSlice({
       if (streamId) {
         const stream = state.streaming.byId[streamId]
         if (stream) stream.currentBranchAnchorMessageId = message.id
-        delete state.operationModeUpgradeRequestsByStream[streamId]
-        if (state.operationModeUpgradeRequest?.streamId === streamId) state.operationModeUpgradeRequest = null
       }
     },
 

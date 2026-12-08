@@ -67,9 +67,12 @@ describe('branch reasoning level', () => {
       getItem: () => stored,
       setItem: (_key: string, value: string) => { stored = value },
     })
-    const drafts = { [branchModelKey('c', 'lineage:a')]: 'off' as const, [branchModelKey('c', 'lineage:b')]: 'xhigh' as const }
+    const drafts = { [branchModelKey('c', 'lineage:a')]: 'off' as const, [branchModelKey('c', 'lineage:b')]: 'max' as const }
     saveBranchReasoningDrafts(drafts)
-    expect(loadBranchReasoningDrafts()).toEqual(drafts)
+    const chat = state()
+    chat.branchReasoningDrafts = loadBranchReasoningDrafts()
+    expect(chat.branchReasoningDrafts).toEqual(drafts)
+    expect(resolveBranchReasoning(chat, defaults, ['root', 'b'], 'c', 'b')).toBe('max')
     stored = '{"a":"low","b":"off","bad":"maximum","n":null,"t":true}'
     expect(loadBranchReasoningDrafts()).toEqual({ a: 'low', b: 'off' })
     for (const invalid of ['{broken', 'null', '[]']) {

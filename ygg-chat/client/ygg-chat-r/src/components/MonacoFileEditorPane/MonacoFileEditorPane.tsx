@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Editor from '@monaco-editor/react'
 import type * as MonacoEditor from 'monaco-editor'
 import { ensureMonacoLspBootstrap } from '../Monaco/MonacoLspBootstrap'
@@ -7,6 +7,10 @@ import { resolveLanguageInfo } from '../../lib/lsp/languageIds'
 import { getModel } from '../../lib/lsp/modelRegistry'
 import { toFileUriString } from '../../lib/lsp/uri'
 import { Button } from '../Button/button'
+import { MarkdownContent } from '../MarkdownContent/MarkdownContent'
+import { MarkdownEditToggle } from '../MarkdownContent/MarkdownEditToggle'
+import { MarkdownLinkRootProvider } from '../MarkdownLink/markdownLinkRoot'
+import { getThemeModeColor, useCustomChatTheme, useHtmlDarkMode } from '../ThemeManager/themeConfig'
 import { getDockTabIndicatorClasses, getDockTabKindLabel, getDockTabToneClasses } from '../dockTabStyles'
 
 export interface MonacoPaneTabItem {
@@ -18,10 +22,17 @@ export interface MonacoPaneTabItem {
   isSaving: boolean
 }
 
+type MarkdownReaderView = { zoom: number; fontSize: number }
+const MARKDOWN_FONT_SIZES = [12, 13, 14, 16, 18, 20, 22, 24]
+
 interface MonacoFileEditorPaneProps {
   filePath: string | null
   relativePath?: string | null
   value: string
+  markdownMode: 'preview' | 'edit' | null
+  markdownReaderView: MarkdownReaderView
+  onMarkdownReaderViewChange: (view: MarkdownReaderView) => void
+  onToggleMarkdownMode: () => void
   loading: boolean
   error: string | null
   isDirty: boolean
@@ -43,6 +54,10 @@ export const MonacoFileEditorPane: React.FC<MonacoFileEditorPaneProps> = ({
   filePath,
   relativePath = null,
   value,
+  markdownMode,
+  markdownReaderView,
+  onMarkdownReaderViewChange,
+  onToggleMarkdownMode,
   loading,
   error,
   isDirty,
@@ -70,6 +85,17 @@ export const MonacoFileEditorPane: React.FC<MonacoFileEditorPaneProps> = ({
   const languageInfo = useMemo(() => resolveLanguageInfo(filePath), [filePath])
   const language = languageInfo.monacoLanguageId
   const modelPath = useMemo(() => (filePath ? toFileUriString(filePath) : undefined), [filePath])
+  const isMarkdownPreview = markdownMode === 'preview'
+  // Once opened, keep the editor widget alive across view switches so its cursor and undo history stay put.
+  const [hasMountedEditor, setHasMountedEditor] = useState(false)
+  const { theme: customTheme, enabled: customThemeEnabled } = useCustomChatTheme()
+  const isDarkMode = useHtmlDarkMode()
+  const markdownPreviewStyle = isMarkdownPreview && customThemeEnabled
+    ? {
+        backgroundColor: getThemeModeColor(customTheme.colors.settingsCustomThemesInnerCardBg, isDarkMode),
+        color: getThemeModeColor(customTheme.colors.toolJobsSecondaryText, isDarkMode),
+      }
+    : undefined
 
   const emitCurrentSelection = useCallback(
     (
@@ -203,6 +229,7 @@ export const MonacoFileEditorPane: React.FC<MonacoFileEditorPaneProps> = ({
   }, [filePath, relativePath, onSelectionChange])
 
   useEffect(() => {
+    if (isMarkdownPreview) return
     const rafId = window.requestAnimationFrame(() => {
       editorRef.current?.layout()
       emitCurrentSelection(editorRef.current, { reason: 'lifecycle-sync' })
@@ -211,7 +238,7 @@ export const MonacoFileEditorPane: React.FC<MonacoFileEditorPaneProps> = ({
     return () => {
       window.cancelAnimationFrame(rafId)
     }
-  }, [emitCurrentSelection, filePath, loading, onSelectionChange, relativePath, theme])
+  }, [emitCurrentSelection, filePath, isMarkdownPreview, loading, onSelectionChange, relativePath, theme])
 
   useEffect(() => {
     return () => {
@@ -289,6 +316,14 @@ export const MonacoFileEditorPane: React.FC<MonacoFileEditorPaneProps> = ({
         </div>
 
         <div className='flex items-center gap-2'>
+          {markdownMode !== null ? (
+            <MarkdownEditToggle
+              isEditing={!isMarkdownPreview}
+              onToggle={onToggleMarkdownMode}
+              editLabel='Edit file Markdown'
+              previewLabel='Preview rendered file'
+            />
+          ) : null}
           <Button
             variant='outline2'
             size='small'
@@ -311,81 +346,151 @@ export const MonacoFileEditorPane: React.FC<MonacoFileEditorPaneProps> = ({
 
       {statusPanel ? <div className='border-b border-neutral-200 dark:border-neutral-800'>{statusPanel}</div> : null}
 
-      <div className={`relative min-h-0 flex-1 ${theme === 'vs-dark' ? 'bg-[#1e1e1e]' : 'bg-[#ffffff]'}`}>
-        <Editor
-          path={modelPath}
-          theme={theme}
-          language={language}
-          value={value}
-          width='100%'
-          height='100%'
-          onMount={(editor, monaco) => {
-            editorRef.current = editor
-            const existingModel = filePath ? getModel(filePath) : null
-            if (existingModel) {
-              editor.setModel(existingModel)
-            }
-            console.log('[MonacoIdeSelection][Pane] mounted', {
-              filePath,
-              relativePath,
-              language,
-            })
-            selectionListenersRef.current.forEach(listener => listener.dispose())
-            selectionListenersRef.current = [
-              editor.onDidChangeCursorSelection(event => {
-                console.log('[MonacoIdeSelection][Pane] onDidChangeCursorSelection', {
-                  filePath,
-                  selectionEmpty: event.selection.isEmpty(),
-                  startLine: event.selection.startLineNumber,
-                  endLine: event.selection.endLineNumber,
-                  startColumn: event.selection.startColumn,
-                  endColumn: event.selection.endColumn,
-                })
-                emitCurrentSelection(editor, { allowClear: true, reason: 'cursor-selection-change' })
-              }),
-              editor.onMouseUp(() => {
-                console.log('[MonacoIdeSelection][Pane] onMouseUp', { filePath })
-                window.requestAnimationFrame(() => {
-                  emitCurrentSelection(editor, { reason: 'mouse-up-sync' })
-                })
-              }),
-              editor.onKeyUp(event => {
-                console.log('[MonacoIdeSelection][Pane] onKeyUp', {
-                  filePath,
-                  keyCode: event.keyCode,
-                })
-                window.requestAnimationFrame(() => {
-                  emitCurrentSelection(editor, { reason: 'key-up-sync' })
-                })
-              }),
-            ]
-            editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-              const currentSaveState = saveStateRef.current
-              if (!currentSaveState.loading && !currentSaveState.isSaving && currentSaveState.isDirty) {
-                currentSaveState.onSave()
+      {isMarkdownPreview && !loading && (value.trim() || !error) ? (
+        <div
+          role='group'
+          aria-label='Markdown reader controls'
+          className='flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 bg-white/45 px-4 py-1 text-xs text-neutral-700 [color-scheme:light] dark:bg-black/20 dark:text-neutral-200 dark:[color-scheme:dark]'
+          style={customThemeEnabled ? {
+            backgroundColor: getThemeModeColor(customTheme.colors.settingsCustomThemesCardBg, isDarkMode),
+            color: getThemeModeColor(customTheme.colors.toolJobsPrimaryText, isDarkMode),
+          } : undefined}
+        >
+          <label className='flex min-w-0 max-w-xs flex-[1_1_10rem] items-center gap-2'>
+            Zoom
+            <input
+              type='range'
+              min={75}
+              max={200}
+              step={5}
+              value={markdownReaderView.zoom}
+              onChange={event => onMarkdownReaderViewChange({ ...markdownReaderView, zoom: event.currentTarget.valueAsNumber })}
+              aria-valuetext={`${markdownReaderView.zoom}%`}
+              className='h-8 min-w-0 flex-1 accent-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:accent-orange-400 dark:focus-visible:ring-orange-400'
+              style={customThemeEnabled ? { accentColor: getThemeModeColor(customTheme.colors.composerToggleActiveText, isDarkMode) } : undefined}
+            />
+            <span aria-hidden='true' className='w-9 text-right tabular-nums'>{markdownReaderView.zoom}%</span>
+          </label>
+          <label className='flex shrink-0 items-center gap-2'>
+            Font size
+            <select
+              value={markdownReaderView.fontSize}
+              onChange={event => onMarkdownReaderViewChange({ ...markdownReaderView, fontSize: Number(event.currentTarget.value) })}
+              className='h-8 rounded-full bg-neutral-100 px-2 text-xs tabular-nums text-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:bg-neutral-800 dark:text-neutral-100 dark:focus-visible:ring-orange-400'
+              style={customThemeEnabled ? {
+                backgroundColor: getThemeModeColor(customTheme.colors.settingsCustomThemesButtonBg, isDarkMode),
+                color: getThemeModeColor(customTheme.colors.settingsCustomThemesButtonText, isDarkMode),
+              } : undefined}
+            >
+              {MARKDOWN_FONT_SIZES.map(size => <option key={size} value={size}>{size} px</option>)}
+            </select>
+          </label>
+        </div>
+      ) : null}
+
+      <div
+        className={`relative min-h-0 flex-1 ${isMarkdownPreview
+          ? 'bg-white/45 text-neutral-600 dark:bg-black/20 dark:text-neutral-400'
+          : theme === 'vs-dark' ? 'bg-[#1e1e1e]' : 'bg-[#ffffff]'}`}
+        style={markdownPreviewStyle}
+      >
+        {isMarkdownPreview && !loading ? (
+          <div
+            role='region'
+            aria-label='Markdown preview'
+            tabIndex={0}
+            className='h-full overflow-auto overscroll-contain px-4 py-3 thin-scrollbar focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 dark:focus-visible:ring-orange-400'
+          >
+            <MarkdownLinkRootProvider root={filePath?.replace(/[^\\/]+$/, '')}>
+              {value.trim() ? (
+                <div style={{ zoom: markdownReaderView.zoom / 100 }}>
+                  <MarkdownContent content={value} fontSize={markdownReaderView.fontSize} className='break-words' />
+                </div>
+              ) : !error ? (
+                <p className='text-xs'>Empty Markdown file</p>
+              ) : null}
+            </MarkdownLinkRootProvider>
+          </div>
+        ) : null}
+        {(!isMarkdownPreview || hasMountedEditor) ? (
+          <Editor
+            wrapperProps={isMarkdownPreview ? { className: '!hidden', inert: true } : undefined}
+            path={modelPath}
+            keepCurrentModel
+            theme={theme}
+            language={language}
+            value={value}
+            width='100%'
+            height='100%'
+            onMount={(editor, monaco) => {
+              editorRef.current = editor
+              setHasMountedEditor(true)
+              const existingModel = filePath ? getModel(filePath) : null
+              if (existingModel) {
+                editor.setModel(existingModel)
               }
-            })
-            window.requestAnimationFrame(() => {
-              editor.layout()
-              emitCurrentSelection(editor, { reason: 'mount-sync' })
-            })
-          }}
-          onChange={next => onChange(next ?? '')}
-          options={{
-            automaticLayout: true,
-            minimap: { enabled: false },
-            fontSize: 13,
-            wordWrap: 'on',
-            smoothScrolling: true,
-            scrollBeyondLastLine: false,
-            tabSize: 2,
-            fixedOverflowWidgets: true,
-            hover: {
-              enabled: true,
-              sticky: true,
-            },
-          }}
-        />
+              console.log('[MonacoIdeSelection][Pane] mounted', {
+                filePath,
+                relativePath,
+                language,
+              })
+              selectionListenersRef.current.forEach(listener => listener.dispose())
+              selectionListenersRef.current = [
+                editor.onDidChangeCursorSelection(event => {
+                  console.log('[MonacoIdeSelection][Pane] onDidChangeCursorSelection', {
+                    filePath,
+                    selectionEmpty: event.selection.isEmpty(),
+                    startLine: event.selection.startLineNumber,
+                    endLine: event.selection.endLineNumber,
+                    startColumn: event.selection.startColumn,
+                    endColumn: event.selection.endColumn,
+                  })
+                  emitCurrentSelection(editor, { allowClear: true, reason: 'cursor-selection-change' })
+                }),
+                editor.onMouseUp(() => {
+                  console.log('[MonacoIdeSelection][Pane] onMouseUp', { filePath })
+                  window.requestAnimationFrame(() => {
+                    emitCurrentSelection(editor, { reason: 'mouse-up-sync' })
+                  })
+                }),
+                editor.onKeyUp(event => {
+                  console.log('[MonacoIdeSelection][Pane] onKeyUp', {
+                    filePath,
+                    keyCode: event.keyCode,
+                  })
+                  window.requestAnimationFrame(() => {
+                    emitCurrentSelection(editor, { reason: 'key-up-sync' })
+                  })
+                }),
+              ]
+              editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+                const currentSaveState = saveStateRef.current
+                if (!currentSaveState.loading && !currentSaveState.isSaving && currentSaveState.isDirty) {
+                  currentSaveState.onSave()
+                }
+              })
+              window.requestAnimationFrame(() => {
+                editor.layout()
+                emitCurrentSelection(editor, { reason: 'mount-sync' })
+              })
+            }}
+            onChange={next => onChange(next ?? '')}
+            options={{
+              automaticLayout: true,
+              minimap: { enabled: false },
+              fontSize: 13,
+              wordWrap: 'on',
+              smoothScrolling: true,
+              scrollBeyondLastLine: false,
+              tabSize: 2,
+              fixedOverflowWidgets: true,
+              hover: {
+                enabled: true,
+                sticky: true,
+              },
+            }}
+          />
+        ) : null}
 
         {loading ? (
           <div

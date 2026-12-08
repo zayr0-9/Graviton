@@ -50,6 +50,12 @@ import { convContextSet, systemPromptSet, updateContext, updateSystemPrompt } fr
 import type { Conversation } from '../../features/conversations/conversationTypes'
 import { selectSelectedProject } from '../../features/projects'
 import { saveChatDisplayName, useChatDisplayName } from '../../helpers/chatDisplayName'
+import {
+  EXPANDED_CHAT_PADDING_STEP,
+  MAX_EXPANDED_CHAT_PADDING,
+  saveExpandedChatPadding,
+  useExpandedChatPadding,
+} from '../../helpers/chatExpandedPaddingSettingsStorage'
 import { useAppDispatch, useAppSelector } from '../../hooks/redux'
 import { useUserSystemPrompts } from '../../hooks/useUserSystemPrompts'
 import {
@@ -298,6 +304,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({ open, onClose }) => 
     ? getThemeModeColor(customTheme.colors.settingsPaneBodyBg, isDarkMode)
     : undefined
   const savedCustomThemesColors = useSettingsSectionThemeColors()
+  const expandedChatPadding = useExpandedChatPadding()
 
   const [attachmentTarget, setAttachmentTarget] = useState<'system' | 'context'>('system')
   const attachmentInputRef = useRef<HTMLInputElement>(null)
@@ -1867,6 +1874,33 @@ ${block}`
                 </div>
               </div>
             </div>
+
+            <section className='space-y-2 rounded-2xl bg-neutral-50/70 p-3 dark:bg-neutral-900/10' style={settingsSectionCardStyle}>
+              <div className='flex items-baseline justify-between gap-3'>
+                <label htmlFor='expanded-chat-padding' className='text-sm font-medium text-stone-700 dark:text-stone-200' style={settingsSectionTitleStyle}>
+                  Expanded chat padding
+                </label>
+                <span aria-hidden='true' className='shrink-0 text-sm tabular-nums text-stone-700 dark:text-stone-200' style={settingsSectionTitleStyle}>
+                  {expandedChatPadding} px
+                </span>
+              </div>
+              <p id='expanded-chat-padding-help' className='text-xs text-neutral-700 dark:text-neutral-300' style={settingsSectionTitleStyle}>
+                Extra space on each side of the transcript when the branch tree is hidden. Uses less space in narrow windows.
+              </p>
+              <input
+                id='expanded-chat-padding'
+                type='range'
+                min={0}
+                max={MAX_EXPANDED_CHAT_PADDING}
+                step={EXPANDED_CHAT_PADDING_STEP}
+                value={expandedChatPadding}
+                aria-describedby='expanded-chat-padding-help'
+                aria-valuetext={`${expandedChatPadding} pixels per side`}
+                onChange={event => saveExpandedChatPadding(event.currentTarget.valueAsNumber)}
+                className='block h-6 w-full cursor-pointer accent-blue-700 dark:accent-sky-400 dark:[color-scheme:dark]'
+                style={savedCustomThemesColors ? { accentColor: savedCustomThemesColors.primaryButtonBg } : undefined}
+              />
+            </section>
 
             {/* Chat Settings Section */}
             <div

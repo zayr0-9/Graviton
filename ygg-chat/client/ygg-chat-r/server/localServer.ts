@@ -52,6 +52,7 @@ import { registerHeadlessServerRoutes, stopHeadlessSessions } from './headlessSe
 import { registerBrowserUiRoutes } from './routes/browserUiRoutes.js'
 import { jsonCompressionMiddleware } from './responseCompression.js'
 import { setServerInternalOrigin } from './serverHost.js'
+import { createProviderModelRegistry } from './providerModelRegistry.js'
 import { attachChatErrorCode } from './headlessServer/providers/providerErrorFormatter.js'
 import {
   handleLspWebSocketUpgrade,
@@ -82,6 +83,7 @@ import { registerConversationRoutes } from './routes/conversationRoutes.js'
 import { registerHeimdallCollapseRoutes } from './routes/heimdallCollapseRoutes.js'
 import { TOP_LEVEL_PREVIEW_MESSAGES_SQL, TOP_LEVEL_USER_MESSAGES_SQL, TOP_LEVEL_USER_MESSAGE_SEARCH_SCHEMA_SQL } from './topLevelUserMessages.js'
 import { NOTE_SEARCH_FTS_SQL, NOTE_SEARCH_TABLES_SQL, rebuildSearchIndexes } from './searchIndexSchema.js'
+import { CHAT_MESSAGE_SEARCH_SCHEMA_SQL, rebuildChatMessageSearch } from './chatMessageSearchSchema.js'
 import { skillRegistry } from './skills/skillLoader.js'
 import { registerSkillRoutes } from './skills/skillRoutes.js'
 import { customToolRegistry, type CustomToolsChangedEvent, ToolResult } from './tools/customToolLoader.js'
@@ -537,6 +539,11 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
     version: 14,
     name: 'transcript_revisions',
     up: database => database.exec(TRANSCRIPT_REVISION_SCHEMA),
+  },
+  {
+    version: 15,
+    name: 'chat_message_search',
+    up: database => rebuildChatMessageSearch(database),
   },
 ]
 
@@ -1003,6 +1010,9 @@ function initializeLocalDatabase(dbPath: string) {
   if (topLevelMessageFtsAvailable) {
     console.log('[LocalServer] Top-level message FTS index ready')
   }
+
+  // Sidebar full-history search; v15 backfills existing rows once.
+  db.exec(CHAT_MESSAGE_SEARCH_SCHEMA_SQL)
 
   // Note search docs + FTS index for per-message notes (best effort). Create-only, same
   // as above; see server/searchIndexSchema.ts and MIGRATIONS.md (v5).
@@ -1711,7 +1721,9 @@ let browserTerminals: TerminalService | null = null
 
 // Setup Express app
 function setupServer() {
-  const corsPolicy = tryGetServerConfig()?.cors ?? { mode: 'permissive' as const, allowedOrigins: [] }
+  const config = tryGetServerConfig()
+  const providerModels = createProviderModelRegistry(config?.dataDir)
+  const corsPolicy = config?.cors ?? { mode: 'permissive' as const, allowedOrigins: [] }
   app.use(
     cors({
       origin: buildCorsOriginOption(corsPolicy),
@@ -1742,7 +1754,7 @@ function setupServer() {
 
   if (db) {
     registerToolsRoutes(app, db, statements)
-    registerHeadlessServerRoutes(app, { db, statements, orchestrator: toolOrchestrator })
+    registerHeadlessServerRoutes(app, { db, statements, orchestrator: toolOrchestrator, providerModels })
     registerClientChangeRoutes(app, db)
   }
   registerLocalOperationsRoutes(app)
@@ -1753,8 +1765,8 @@ function setupServer() {
   registerTerminalRoutes(app, browserTerminals)
 
   // OpenAI ChatGPT OAuth endpoints + callback-server lifecycle live in
-  // routes/openaiOAuthRoutes.ts.
-  registerOpenAiOAuthRoutes(app)
+  // routes/managedOAuthRoutes.ts.
+  registerOpenAiOAuthRoutes(app, providerModels)
 
   // Streaming-run + subagent-run persistence routes live in routes/runStateRoutes.ts.
   registerRunStateRoutes(app, { statements })

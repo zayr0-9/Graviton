@@ -659,19 +659,25 @@ export function registerChatRoutes(app: Express, deps: RegisterChatRoutesDeps): 
       sendJsonError(res, 400, 'decision, answers/cancelled, or result/error is required', 'decision_not_delivered')
       return
     }
-    const matched = decisionBroker.resolve(String(streamId), String(toolCallId), decision)
+    const kind = body.kind
+    if (kind !== undefined && kind !== 'permission' && kind !== 'operation_mode_upgrade' && kind !== 'transcript_revision') {
+      sendJsonError(res, 400, 'Invalid decision kind', 'decision_not_delivered')
+      return
+    }
+    const matched = decisionBroker.resolve(String(streamId), String(toolCallId), decision, kind)
     if (matched) {
       res.status(200).json({ success: true })
     } else {
       // 409: the run already moved on (resolved, aborted, or reaped). Resending the same
       // answer cannot help, so point at a reload rather than a retry.
+      const settlement = decisionBroker.receipt(String(streamId), String(toolCallId), kind)
       sendJsonError(
         res,
         409,
         'No pending decision for that stream/toolCall',
         'decision_not_delivered',
         { action: { kind: 'reload_conversation', label: 'Reload conversation' } },
-        { success: false, settlement: decisionBroker.receipt(String(streamId), String(toolCallId)) }
+        { success: false, settlement: settlement && (kind ? { ...settlement, kind } : settlement) }
       )
     }
   })

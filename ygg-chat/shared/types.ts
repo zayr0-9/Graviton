@@ -1,4 +1,5 @@
 import type { ContextUsage } from './contextUsage'
+import type { ReasoningEffort } from './reasoningLevel'
 
 // This file contains types shared between client and server
 
@@ -91,7 +92,7 @@ export interface ImageConfig {
 export type OpenAIServiceTier = 'priority'
 
 export interface ReasoningConfig {
-  effort: 'low' | 'medium' | 'high' | 'xhigh'
+  effort: ReasoningEffort
 }
 
 export interface SendMessageRequest {

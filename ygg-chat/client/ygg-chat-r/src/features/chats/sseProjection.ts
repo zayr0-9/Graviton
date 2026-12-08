@@ -268,11 +268,14 @@ export function projectServerEvent(event: ServerStreamEvent, ctx: ProjectionCont
     case 'started': {
       const parentId = event.parentId ?? null
       const lineageId = event.lineageId ?? null
-      const modeActions = event.operationMode === 'plan' || event.operationMode === 'execute'
-        ? [chatSliceActions.streamOperationModeObserved({ streamId, mode: event.operationMode })] : []
-      if (!parentId && !lineageId) return modeActions
+      const runActions: ProjectedAction[] = []
+      if (event.provider) runActions.push(chatSliceActions.streamProviderObserved({ streamId, provider: event.provider }))
+      if (event.operationMode === 'plan' || event.operationMode === 'execute') {
+        runActions.push(chatSliceActions.streamOperationModeObserved({ streamId, mode: event.operationMode }))
+      }
+      if (!parentId && !lineageId) return runActions
       return [
-        ...modeActions,
+        ...runActions,
         chatSliceActions.streamLineageUpdated({
           streamId,
           ...(lineageId ? { lineageId } : {}),

@@ -74,6 +74,35 @@ describe('OpenAiChatgptProvider', () => {
     else expect(body).not.toHaveProperty('service_tier')
   })
 
+  it.each([
+    ['GPT-6.2 Sol', 'max'],
+    ['gpt-6-luna', 'max'],
+    ['gpt-5.5', 'xhigh'],
+    ['gpt-6.2-sol-future', 'xhigh'],
+  ] as const)('resolves Max to %s model capabilities (wire effort %s)', async (modelName, effort) => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'text/event-stream' }),
+      body: createSseStream([
+        { type: 'response.completed', response: { id: 'resp-effort', output: [
+          { type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'ok' }] },
+        ] } },
+      ]),
+      text: async () => '',
+    } as any)
+
+    await new OpenAiChatgptProvider().generate({
+      modelName,
+      history: [],
+      userContent: 'hello',
+      turnContext: { conversationId: 'effort-test', reasoningConfig: { effort: 'max' } },
+    })
+
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).reasoning.effort).toBe(effort)
+  })
+
   it('resolves the global ChatGPT context override with defaults and bounds', () => {
     delete process.env.YGG_OPENAI_CHATGPT_MAX_CONTEXT_TOKENS
     expect(resolveOpenAIChatGPTContextLength()).toBe(DEFAULT_OPENAI_CHATGPT_CONTEXT_LENGTH)

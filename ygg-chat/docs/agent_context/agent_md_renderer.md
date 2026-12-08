@@ -415,6 +415,16 @@ Main enforces the policy (`electron/externalLinks.ts`, scheme lists in `shared/l
 
 Tests: `src/helpers/linkTargets.test.ts`, `src/components/MarkdownLink/MarkdownLink.test.tsx`, `src/components/MarkdownContent/AppMarkdown.test.tsx`, `server/__tests__/externalLinks.test.ts`, `server/__tests__/shellPath.test.ts`.
 
-## Touch selection menu
+## Workspace Markdown files
+
+The right dock's existing file tabs open `.md` files in preview by default. The shared Notes/plan toggle switches the same tab to Monaco. `RightBar` owns the per-tab mode and the source buffer, so previews show unsaved edits without rereading or saving the file. `MonacoFileEditorPane` keeps an opened editor mounted but hidden and inert while its preview is visible.
+
+The preview uses `MarkdownContent`, with relative file links rooted at the document's directory and the normal desktop/browser link-opening policy. It does not add a local-image loader, raw HTML support, or terminal integration. Browser regression: `node scripts/test-browser-workspace.cjs --right-bar`.
+
+## Message selection menu
+
+On mouse right-click, the selection menu offers plain text on the left and Markdown on the right. `ChatMessage` snapshots the selected range when the menu opens; `selectionMarkdown.ts` serializes the clipped DOM, including formatting around partially selected words, without rereading the message source. The whole-message copy and touch-selection actions are unchanged. Browser regression: `node scripts/test-browser-workspace.cjs --selection-copy`.
+
+### Touch selection menu
 
 On touch, Android Chrome fires `contextmenu` on the long-press that *starts* a selection. `ChatMessage` therefore does not open the selection menu there: `useTouchSelectionMenu` arms a session (`touchSelectionMenu.ts`) and shows the menu only once the selection settles. "Settled" means the page touch lifted (`touchend`), or no `selectionchange`/scroll for the idle delay. The idle case covers browser-owned handle drags, which send the page no touch events, and `touchcancel` after the browser takes over the gesture. The menu hides while the selection changes and is placed above the selection, or below the drag handles, from the measured menu size. Taps inside the menu do not count as selection changes. Only one message owns a session at a time. Long-press without selected text and mouse right-click keep the immediate menu. Tests: `touchSelectionMenu.test.ts`.

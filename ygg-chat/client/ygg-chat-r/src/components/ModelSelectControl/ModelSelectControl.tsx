@@ -55,7 +55,7 @@ export const ModelSelectControl: React.FC<ModelSelectControlProps> = ({
         dropdownWidthOffset={dropdownWidthOffset}
         modelProvider={provider}
         onChange={onChange}
-        options={sortedFilteredModels.map(m => m.name)}
+        options={sortedFilteredModels.map(m => ({ value: m.name, label: m.displayName || m.name }))}
         placeholder={placeholder}
         blur={blur}
         disabled={disabled || sortedFilteredModels.length === 0}

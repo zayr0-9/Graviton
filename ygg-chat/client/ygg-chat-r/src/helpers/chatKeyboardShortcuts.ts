@@ -84,7 +84,7 @@ export const insertFencedText = (
 ): { value: string; cursorPosition: number } => {
   const before = value.slice(0, selectionStart)
   const separator = before && !before.endsWith('\n') ? '\n' : ''
-  const insertion = separator + wrapPastedTextInMarkdownFence(text)
+  const insertion = separator + wrapPastedTextInMarkdownFence(text) + '\n'
   return {
     value: before + insertion + value.slice(selectionEnd),
     cursorPosition: selectionStart + insertion.length,

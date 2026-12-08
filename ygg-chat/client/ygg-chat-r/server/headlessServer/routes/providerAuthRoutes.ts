@@ -3,10 +3,12 @@ import type { Express } from 'express'
 const JWT_CLAIM_PATH = 'https://api.openai.com/auth'
 import type { ProviderTokenStore } from '../providers/tokenStore.js'
 import { fetchOpenRouterByokModels, OPENROUTER_BYOK_PROVIDER_KEY } from '../providers/hyperRouterOpenRouterProvider.js'
-import { DEEPSEEK_MODELS } from '../providers/hyperRouterDeepSeekProvider.js'
+import { createProviderModelRegistry, type ProviderModelRegistry } from '../../providerModelRegistry.js'
+import type { RegistryProvider } from '../../../../../shared/providerModels.js'
 
 interface RegisterProviderAuthRoutesDeps {
   tokenStore: ProviderTokenStore
+  providerModels?: ProviderModelRegistry
 }
 
 const DEFAULT_OPENROUTER_MODELS = [
@@ -14,13 +16,6 @@ const DEFAULT_OPENROUTER_MODELS = [
   'openai/gpt-4.1-mini',
   'anthropic/claude-3.7-sonnet',
   'google/gemini-2.5-flash',
-]
-const DEFAULT_ZAI_MODELS = ['glm-5.1', 'glm-4.6']
-const DEFAULT_BEDROCK_MODELS = [
-  'anthropic.claude-3-5-sonnet-20241022-v2:0',
-  'anthropic.claude-3-5-haiku-20241022-v1:0',
-  'anthropic.claude-3-sonnet-20240229-v1:0',
-  'anthropic.claude-3-haiku-20240307-v1:0',
 ]
 
 function decodeJwtPayload(token: string): any | null {
@@ -46,7 +41,7 @@ function extractAccountId(accessToken: string): string | null {
 }
 
 export function registerProviderAuthRoutes(app: Express, deps: RegisterProviderAuthRoutesDeps): void {
-  const { tokenStore } = deps
+  const { tokenStore, providerModels = createProviderModelRegistry() } = deps
 
   const normalizePayload = (body: any) => {
     const {
@@ -157,46 +152,18 @@ export function registerProviderAuthRoutes(app: Express, deps: RegisterProviderA
   })
 
   app.get('/api/provider-auth/models', async (_req, res) => {
-
+    const { providers } = await providerModels.read()
+    const entry = (name: RegistryProvider) => ({ name, models: providers[name].models.map(model => model.id) })
     res.json({
       success: true,
       providers: [
-        {
-          name: 'openaichatgpt',
-          models: [
-            'gpt-6-sol',
-            'gpt-6.2-sol',
-            'gpt-6.1-sol',
-            'gpt-6-luna',
-            'gpt-6.2-astra',
-            'gpt-6-astra',
-            'gpt-5.6-terra',
-            'gpt-5.5',
-          ],
-        },
-        {
-          // The user's own OpenRouter key; the live list is /api/provider-auth/openrouter-byok/models.
-          name: 'openrouterbyok',
-          models: DEFAULT_OPENROUTER_MODELS,
-        },
-        {
-          name: 'lmstudio',
-          models: [
-            'local-model',
-          ],
-        },
-        {
-          name: 'zai',
-          models: DEFAULT_ZAI_MODELS,
-        },
-        {
-          name: 'deepseek',
-          models: DEEPSEEK_MODELS,
-        },
-        {
-          name: 'bedrock',
-          models: DEFAULT_BEDROCK_MODELS,
-        },
+        entry('openaichatgpt'),
+        // The user's own OpenRouter key; the live list is /api/provider-auth/openrouter-byok/models.
+        { name: 'openrouterbyok', models: DEFAULT_OPENROUTER_MODELS },
+        { name: 'lmstudio', models: ['local-model'] },
+        entry('zai'),
+        entry('deepseek'),
+        entry('bedrock'),
       ],
     })
   })

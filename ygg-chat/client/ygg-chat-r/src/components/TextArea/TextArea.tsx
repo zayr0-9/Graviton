@@ -7,6 +7,7 @@ import { chatSliceActions } from '../../features/chats/chatSlice'
 import type { ImageDraftTarget } from '../../features/chats/chatTypes'
 import { addSelectedFileForChat } from '../../features/ideContext'
 import { selectMentionableFiles, type MentionableFileOption } from '../../features/ideContext/ideContextSelectors'
+import { useFencedPaste } from '../../hooks/useFencedPaste'
 import { useIdeContext } from '../../hooks/useIdeContext'
 import { type DirectoryFileEntry, useDirectoryFileSearch, useDirectoryFiles } from '../../hooks/useQueries'
 import type { RootState } from '../../store/store'
@@ -188,12 +189,10 @@ export const TextArea: React.FC<TextAreaProps> = ({
     !!activeMention &&
     (isFallbackMentionLoading || !!fallbackMentionError || filteredFiles.length === 0)
 
-  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+  const applyInputChange = (newValue: string, cursorPos: number) => {
     if (state === 'disabled') return
-    const newValue = e.target.value
     onChange?.(newValue)
 
-    const cursorPos = e.target.selectionStart ?? newValue.length
     const mention = findActiveMention(newValue, cursorPos)
     if (mention) {
       setActiveMention(mention)
@@ -201,6 +200,11 @@ export const TextArea: React.FC<TextAreaProps> = ({
       setActiveMention(null)
     }
   }
+
+  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) =>
+    applyInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)
+
+  const fencedPaste = useFencedPaste(value, state !== 'disabled' && onChange ? applyInputChange : undefined)
 
   const scrollToSelectedItem = (index: number) => {
     if (listRef.current) {
@@ -250,6 +254,7 @@ export const TextArea: React.FC<TextAreaProps> = ({
       }
     }
     onKeyDown?.(e)
+    fencedPaste.onKeyDown(e)
   }
 
   const handleDragEnter = (e: React.DragEvent<HTMLTextAreaElement>) => {
@@ -280,7 +285,8 @@ export const TextArea: React.FC<TextAreaProps> = ({
   }
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    if (state === 'disabled' || !enableImageAttachments) return
+    fencedPaste.onPaste(e)
+    if (e.defaultPrevented || state === 'disabled' || !enableImageAttachments) return
     const images = Array.from(e.clipboardData?.items || [])
       .filter(item => item.type.startsWith('image/')).map(item => item.getAsFile()).filter((file): file is File => !!file)
     if (!images.length) return
@@ -536,6 +542,7 @@ export const TextArea: React.FC<TextAreaProps> = ({
           value={value}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
+          onBlur={fencedPaste.onBlur}
           onContextMenu={onContextMenu}
           onDragEnter={handleDragEnter}
           onDragOver={handleDragOver}

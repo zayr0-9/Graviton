@@ -1,9 +1,11 @@
-import type { TopLevelUserMessageSearchHit } from '../hooks/useQueries'
+import type { ChatSearchHit } from '../../shared/chatSearch'
+import { getChatSelectionHref } from '../features/chats/chatSelection'
 
 export function getSearchResultHref(
-  result: Pick<TopLevelUserMessageSearchHit, 'project_id' | 'conversation_id' | 'message_id' | 'match_type'>
+  result: Pick<ChatSearchHit, 'project_id' | 'conversation_id' | 'message_id'>
 ): string {
-  // Title-only fallback results use the conversation id as a synthetic message id.
-  const hash = result.match_type !== 'fallback' && result.message_id ? `#${result.message_id}` : ''
-  return `/chat/${result.project_id || 'unknown'}/${result.conversation_id}${hash}`
+  const target = { projectId: result.project_id, conversationId: result.conversation_id }
+  return getChatSelectionHref(result.message_id
+    ? { ...target, kind: 'message', messageId: result.message_id }
+    : { ...target, kind: 'conversation' })
 }

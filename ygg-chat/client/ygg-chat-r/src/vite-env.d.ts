@@ -16,6 +16,7 @@ interface ImportMeta {
 
 // Electron API types (available when running in Electron)
 interface ElectronAPI {
+  providerModels?: { openFile: () => Promise<void> }
   executionPreferences: {
     read: () => Promise<import('../../../shared/hostExecutionPreferences').HostExecutionSnapshot>
     save: (request: unknown) => Promise<import('../../../shared/hostExecutionPreferences').HostExecutionSnapshot>

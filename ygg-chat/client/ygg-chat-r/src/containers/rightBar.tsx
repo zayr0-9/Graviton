@@ -3,7 +3,7 @@ import { getTerminalClient } from '../platform/terminalClient'
 import { isBrowserClient } from '../platform/clientCapabilities'
 import { getClientId } from '../helpers/clientId'
 import { useQueryClient } from '@tanstack/react-query'
-import { Crosshair, Eraser, RotateCcw, X } from 'lucide-react'
+import { ChevronRight, Crosshair, Eraser, RotateCcw, X } from 'lucide-react'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { ConversationId } from '../../../../shared/types'
@@ -15,8 +15,8 @@ import {
   whenMonacoWorkspaceLoaded,
 } from '../components/Monaco/monacoWorkspace'
 import { CommitGraph } from '../components/CommitGraph/CommitGraph'
-import { TextArea } from '../components/TextArea/TextArea'
-import { useHtmlDarkMode } from '../components/ThemeManager/themeConfig'
+import { ResearchNotePane } from '../components/MarkdownContent/ResearchNotePane'
+import { getThemeModeColor, useCustomChatTheme, useHtmlDarkMode, type ThemeColorPair } from '../components/ThemeManager/themeConfig'
 import { updateResearchNote } from '../features/conversations/conversationActions'
 import { makeSelectConversationById } from '../features/conversations/conversationSelectors'
 import { Conversation } from '../features/conversations/conversationTypes'
@@ -51,6 +51,7 @@ import { resolveLanguageInfo } from '../lib/lsp/languageIds'
 import type { RootState } from '../store/store'
 import { localApi } from '../utils/api'
 import type { LocalGitFileContextResponse } from '../../shared/localGit'
+import { RightBarFileExplorer } from './RightBarFileExplorer'
 
 const monacoDockFallback = (
   <div className='flex h-full items-center justify-center text-xs text-neutral-500 dark:text-neutral-400'>
@@ -71,6 +72,7 @@ interface RightBarProps {
 type FileEditorState = {
   path: string
   relativePath: string
+  markdownMode: 'preview' | 'edit' | null
   content: string
   savedContent: string
   contentHash?: string
@@ -252,7 +254,9 @@ const RightBar: React.FC<RightBarProps> = ({
     state.ideContext.extensions.some(extension => extension.isConnected)
   )
   const isDarkMode = useHtmlDarkMode()
+  const { theme: customTheme, enabled: customThemeEnabled } = useCustomChatTheme()
   const [openFileEditors, setOpenFileEditors] = useState<FileEditorState[]>([])
+  const [markdownReaderView, setMarkdownReaderView] = useState({ zoom: 100, fontSize: 13 })
   const [openGitDiffTabs, setOpenGitDiffTabs] = useState<GitDiffTabState[]>([])
   const [openTerminalTabs, setOpenTerminalTabs] = useState<TerminalDockState[]>(() =>
     initialTerminalDockState.sessions.map(session => ({
@@ -348,6 +352,11 @@ const RightBar: React.FC<RightBarProps> = ({
   useEffect(() => {
     if (isCollapsed) {
       setIsExpandedContentReady(false)
+      return
+    }
+
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setIsExpandedContentReady(true)
       return
     }
 
@@ -748,12 +757,10 @@ const RightBar: React.FC<RightBarProps> = ({
   // Get conversation data using selector
   const conversation = useSelector(conversationId ? makeSelectConversationById(conversationId) : () => null)
 
-  // Initialize local note from conversation data
+  // Reset the displayed note when switching conversations, including to one without a note.
   useEffect(() => {
-    if (conversation?.research_note !== undefined) {
-      setLocalNote(conversation.research_note || '')
-    }
-  }, [conversation?.research_note])
+    setLocalNote(conversation?.research_note ?? '')
+  }, [conversationId, conversation?.research_note])
 
   // Debounced update function
   const debouncedUpdate = useCallback(
@@ -1238,6 +1245,7 @@ const RightBar: React.FC<RightBarProps> = ({
           {
             path: filePath,
             relativePath,
+            markdownMode: languageInfo.monacoLanguageId === 'markdown' ? 'preview' : null,
             content: '',
             savedContent: '',
             loading: true,
@@ -2040,29 +2048,6 @@ const RightBar: React.FC<RightBarProps> = ({
     </div>
   ) : null
 
-  // Get the display name for current path (relative to ccCwd)
-  const getDisplayPath = () => {
-    if (!currentPath || !ccCwd) return ''
-    if (currentPath === ccCwd) return '/'
-    return currentPath.replace(ccCwd, '') || '/'
-  }
-
-  const fileSearchStatusText = useMemo(() => {
-    if (!fileSearchBasePath) {
-      return 'Set conversation/project cwd first'
-    }
-
-    if (!followGitignore) {
-      return `Searching in: ${fileSearchBasePath} (ignoring .gitignore)`
-    }
-
-    if (fileSearchData?.respectingGitignore) {
-      return `Searching in: ${fileSearchBasePath} (respects .gitignore)`
-    }
-
-    return `Searching in: ${fileSearchBasePath} (git repo not detected; fallback search)`
-  }, [fileSearchBasePath, followGitignore, fileSearchData?.respectingGitignore])
-
   useEffect(() => {
     if (activeTab !== 'git') return
 
@@ -2252,51 +2237,77 @@ const RightBar: React.FC<RightBarProps> = ({
     }
   }, [gitBasePath, gitCreateBranchMutation, newGitBranchName, refetchGitOverview])
 
-  const dockTabToolbar = isEditorDockOpen ? (
-    <div className='flex mt-2 py-2 flex-wrap items-center gap-2 px-2 rounded-t-2xl pb-2 bg-white/70 shadow-sm dark:bg-neutral-950/60 backdrop-blur-sm'>
-      <Button
-        variant='outline2'
-        size='circle'
-        rounded='full'
-        onClick={toggleCollapse}
-        className='h-9 w-9 transition-transform duration-200 hover:scale-103 acrylic-ultra-light-nb-3'
-        aria-label='Collapse sidebar'
-      >
-        <i className='bx bx-chevron-right text-xl' aria-hidden='true'></i>
-      </Button>
-      <span className='leading-none rounded-[18px] py-2 px-3.5 bg-neutral-50 font-semibold text-[22px] text-neutral-600 dark:text-neutral-200 acrylic-ultra-light-nb-3'>
-        Dock
-      </span>
-      <Button variant='outline2' size='small' onClick={() => openBrowserDock()}>
-        New browser
-      </Button>
+  const themeColor = (pair: ThemeColorPair) => getThemeModeColor(pair, isDarkMode)
+  const explorerTheme = customThemeEnabled ? {
+    '--explorer-surface': themeColor(customTheme.colors.settingsCustomThemesCardBg),
+    '--explorer-field': themeColor(customTheme.colors.settingsCustomThemesInnerCardBg),
+    '--explorer-button': themeColor(customTheme.colors.settingsCustomThemesButtonBg),
+    '--explorer-button-text': themeColor(customTheme.colors.settingsCustomThemesButtonText),
+    '--explorer-text': themeColor(customTheme.colors.toolJobsPrimaryText),
+    '--explorer-muted': themeColor(customTheme.colors.toolJobsMutedText),
+    '--explorer-active': themeColor(customTheme.colors.composerToggleActiveBg),
+    '--explorer-accent': themeColor(customTheme.colors.composerToggleActiveText),
+    '--explorer-error-bg': themeColor(customTheme.colors.toolJobsErrorBg),
+    '--explorer-error-text': themeColor(customTheme.colors.toolJobsErrorText),
+  } as React.CSSProperties : undefined
+
+  const sidebarToggleLabel = isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
+  const workspaceToolbar = (
+    <div className={`right-bar-workspace-toolbar flex shrink-0 items-center gap-2 ${
+      isCollapsed ? 'justify-center py-3 my-1 md:py-2.5 lg:p-1 xl:p-1 2xl:px-1 2xl:py-2' : 'px-4 py-2'
+    } ${isEditorDockOpen ? 'right-bar-workspace-toolbar-docked rounded-t-2xl' : ''}`}>
+      {!fullscreenWorkspace && (
+        <Button
+          variant='outline2'
+          size='circle'
+          rounded='full'
+          onClick={toggleCollapse}
+          className={isCollapsed
+            ? 'mx-auto p-2 transition-transform duration-150 motion-safe:hover:scale-[1.02] motion-safe:active:scale-[0.98] motion-reduce:transition-none'
+            : 'explorer-icon'}
+          title={sidebarToggleLabel}
+          aria-label={sidebarToggleLabel}
+          aria-expanded={!isCollapsed}
+        >
+          <ChevronRight aria-hidden='true' size={18} strokeWidth={2.25} className={`right-bar-workspace-chevron ${isCollapsed ? 'h-5 w-5' : ''}`} />
+        </Button>
+      )}
+      {shouldRenderExpandedContent && (
+        <>
+          {hasDockTabs && <span className='shrink-0 px-1 text-sm font-semibold'>Dock</span>}
+          <button type='button' className='right-bar-browser-button flex min-w-0 items-center rounded-full px-3 text-sm font-medium' onClick={() => openBrowserDock()}>
+            <span className='truncate'>New browser</span>
+          </button>
+        </>
+      )}
     </div>
-  ) : null
+  )
 
   return (
     <aside
       ref={asideRef}
-      className={`relative z-10 h-full flex flex-col ${isEditorDockOpen ? 'overflow-visible' : 'overflow-hidden'} bg-transparent dark:bg-transparent flex-shrink-0 ${isResizingSidebar ? 'transition-none' : 'transition-[width,flex-basis] duration-[260ms] [transition-timing-function:cubic-bezier(0.22,1,0.36,1)]'} ${className}`}
+      className={`right-bar-workspace relative z-10 h-full flex flex-col ${isEditorDockOpen ? 'overflow-visible' : 'overflow-hidden'} bg-transparent dark:bg-transparent flex-shrink-0 ${isResizingSidebar ? 'transition-none' : 'transition-[width,flex-basis] duration-[var(--ygg-motion-duration-layout)] ease-[var(--ygg-motion-ease-emphasized)] motion-reduce:transition-none'} ${className}`}
       style={{
+        ...explorerTheme,
         width: `${asideWidthPx}px`,
         maxWidth: '100%',
         flexBasis: `${asideWidthPx}px`,
       }}
       aria-label='Research Notes'
     >
-      {!isEditorDockOpen && !isCollapsed && (
+      {!fullscreenWorkspace && !isCollapsed && (
         <div
-          className='group absolute inset-y-0 left-0 z-30 flex cursor-col-resize select-none items-center justify-center'
+          className='group absolute inset-y-0 left-0 z-30 flex touch-none cursor-col-resize select-none items-center justify-center'
           style={{ width: `${RIGHT_BAR_RESIZE_HANDLE_WIDTH_PX}px` }}
           role='separator'
           aria-orientation='vertical'
-          aria-label={isCollapsed ? 'Drag to expand right sidebar' : 'Drag to resize right sidebar'}
+          aria-label='Drag to resize right sidebar'
           aria-valuemin={RIGHT_BAR_MIN_WIDTH_PX}
           aria-valuemax={maxResizableSidebarWidth}
           aria-valuenow={resolvedRightBarWidth}
           onMouseDown={handleSidebarResizeMouseDown}
           onTouchStart={handleSidebarResizeTouchStart}
-          title={isCollapsed ? 'Drag to expand sidebar' : 'Drag to resize sidebar'}
+          title='Drag to resize sidebar'
         >
           <div
             className={`h-full w-px transition-colors ${
@@ -2323,47 +2334,7 @@ const RightBar: React.FC<RightBarProps> = ({
         />
       )}
 
-      {!isEditorDockOpen && (
-        <>
-          {/* Toggle Button */}
-          <div className='flex items-center justify-between py-3 my-1 md:py-2.5 lg:p-1 xl:p-1 2xl:px-1 2xl:py-2'>
-            <div className={`flex items-center gap-2 ${isCollapsed ? 'mx-auto' : 'mx-1'}`}>
-              <Button
-                variant='outline2'
-                size='circle'
-                rounded='full'
-                onClick={toggleCollapse}
-                className={`${isCollapsed ? 'mx-auto' : 'ml-0'} mb-2 transition-transform duration-200 hover:scale-103 px-2 py-2 bg-white shadow-[inset_0_0px_3px_rgba(0,0,0,0.16)]`}
-                aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              >
-                <i
-                  className={`bx ${isCollapsed ? 'bx-chevron-left' : 'bx-chevron-right'} text-xl`}
-                  aria-hidden='true'
-                ></i>
-              </Button>
-
-              {shouldRenderExpandedContent && !isEditorDockOpen && (
-                <div className='flex flex-wrap items-center gap-2'>
-                  {hasDockTabs ? (
-                    <span className='leading-none rounded-[18px] py-2 px-3.5 bg-neutral-50 font-semibold text-[22px] text-neutral-600 dark:text-neutral-200 acrylic-ultra-light-nb-3'>
-                      Dock
-                    </span>
-                  ) : null}
-                  <Button variant='outline2' size='small' onClick={() => openBrowserDock()}>
-                    New browser
-                  </Button>
-                </div>
-              )}
-            </div>
-
-            {/* {shouldRenderExpandedContent && (
-          <h2 className='leading-none text-[14px] md:text-[16px] lg:text-[16px] xl:text-[16px] 2xl:text-[18px] 3xl:text-[20px] 4xl:text-[22px] rounded-[18px] py-2 px-2.5 font-semibold text-neutral-700 dark:text-neutral-200 truncate bg-neutral-50 acrylic-ultra-light-nb-3'>
-            Explorer
-          </h2>
-        )} */}
-          </div>
-        </>
-      )}
+      {!isEditorDockOpen && workspaceToolbar}
 
       {/* Main content wrapper - compact sidebar with floating dock overlay */}
       <div
@@ -2371,7 +2342,7 @@ const RightBar: React.FC<RightBarProps> = ({
       >
         {shouldMountDockOverlay && (
           <div
-            className={`absolute inset-y-0 z-20 flex min-h-0 min-w-0 flex-col pb-2 transition-opacity duration-200 ${
+            className={`absolute inset-y-0 z-20 flex min-h-0 min-w-0 flex-col pb-2 transition-opacity duration-[var(--ygg-motion-duration-standard)] motion-reduce:transition-none ${
               isDockOverlayVisible ? 'visible opacity-100' : 'pointer-events-none invisible opacity-0'
             }`}
             style={{
@@ -2381,7 +2352,7 @@ const RightBar: React.FC<RightBarProps> = ({
             }}
             aria-hidden={!isDockOverlayVisible}
           >
-            {dockTabToolbar}
+            {isEditorDockOpen && workspaceToolbar}
             <div className='relative min-h-0 min-w-0 flex-1'>
               <div
                 className='group absolute inset-y-0 left-0 z-30 flex cursor-col-resize select-none items-center justify-center'
@@ -2411,6 +2382,15 @@ const RightBar: React.FC<RightBarProps> = ({
                     filePath={activeFileEditor.path}
                     relativePath={activeFileEditor.relativePath}
                     value={activeFileEditor.content}
+                    markdownMode={activeFileEditor.markdownMode}
+                    markdownReaderView={markdownReaderView}
+                    onMarkdownReaderViewChange={setMarkdownReaderView}
+                    onToggleMarkdownMode={() => {
+                      updateOpenFileEditor(activeFileEditor.path, editor => ({
+                        ...editor,
+                        markdownMode: editor.markdownMode === 'preview' ? 'edit' : 'preview',
+                      }))
+                    }}
                     loading={activeFileEditor.loading}
                     error={activeFileEditor.error}
                     isDirty={isEditorDirty}
@@ -2527,176 +2507,29 @@ const RightBar: React.FC<RightBarProps> = ({
               className='min-w-0 min-h-0 flex flex-col overflow-hidden px-2 pb-2'
               style={{ flex: `${explorerSplitPercent} 1 0%` }}
             >
-              {/* Path header with navigation */}
-              <div className='flex min-w-0 items-center gap-2 mb-2 flex-shrink-0 overflow-hidden'>
-                <button
-                  onClick={handleGoToRoot}
-                  className='w-7 h-7 flex items-center justify-center rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors bg-neutral-50 acrylic-ultra-light-nb-3 '
-                  title='Go to root'
-                  disabled={currentPath === ccCwd}
-                >
-                  <i className='bx bx-home text-sm leading-none text-neutral-600 dark:text-neutral-100' />
-                </button>
-                <button
-                  onClick={handleGoBack}
-                  className='w-7 h-7 flex items-center justify-center rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors bg-neutral-50 acrylic-ultra-light-nb-3'
-                  title='Go back'
-                  disabled={pathHistory.length === 0}
-                >
-                  <i className='bx bx-arrow-back text-sm leading-none text-neutral-600 dark:text-neutral-100' />
-                </button>
-                {onFilePathInsert && currentPath && (
-                  <button
-                    onClick={() => onFilePathInsert(currentPath)}
-                    className='w-7 h-7 flex items-center justify-center rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors bg-neutral-50 acrylic-ultra-light-nb-3'
-                    title='Insert current directory path'
-                  >
-                    <i className='bx bx-folder-plus text-sm leading-none text-neutral-600 dark:text-neutral-100' />
-                  </button>
-                )}
-                {(currentPath || ccCwd) && (
-                  <button
-                    onClick={() => {
-                      openNewTerminalDock(currentPath || ccCwd)
-                    }}
-                    className='w-7 h-7 flex items-center justify-center rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors bg-neutral-50 acrylic-ultra-light-nb-3'
-                    title='Open terminal here'
-                  >
-                    <i className='bx bx-terminal text-sm leading-none text-neutral-600 dark:text-neutral-100' />
-                  </button>
-                )}
-                <span
-                  className='text-[10px] text-neutral-500 dark:text-neutral-400 truncate flex-1'
-                  title={currentPath}
-                >
-                  {getDisplayPath()}
-                </span>
-              </div>
-
-              <div className='flex min-w-0 items-center gap-1 mb-1 flex-shrink-0 overflow-hidden'>
-                <input
-                  type='search'
-                  value={fileSearchQuery}
-                  onChange={event => setFileSearchQuery(event.target.value)}
-                  placeholder='Find Files..'
-                  disabled={!fileSearchBasePath}
-                  className='flex-1 min-w-0 rounded-[12px] placeholder-neutral-800  dark:placeholder-neutral-100 bg-neutral-50 acrylic-ultra-light-nb-3 dark:bg-neutral-800 px-2 py-1 text-[13px] text-neutral-700 dark:text-neutral-100 outline-none'
-                />
-                <button
-                  onClick={handleClearFileSearch}
-                  className='shrink-0 whitespace-nowrap px-1.5 py-1 rounded-[10px] text-[11px] hover:bg-neutral-200/70 dark:hover:bg-neutral-300/80 dark:text-neutral-100 dark:hover:text-neutral-900 transition-colors disabled:opacity-50'
-                  disabled={fileSearchQuery.length === 0}
-                  title='Clear search'
-                >
-                  Clear
-                </button>
-                <button
-                  onClick={() => setFollowGitignore(value => !value)}
-                  className='shrink-0 max-w-[8.5rem] truncate px-1.5 py-1 rounded-[10px] text-[11px] hover:bg-neutral-200/70 dark:hover:bg-neutral-300/80 dark:text-neutral-100 dark:hover:text-neutral-900 transition-colors'
-                  title='Toggle .gitignore-aware search'
-                >
-                  {followGitignore ? '.gitignore on' : '.gitignore off'}
-                </button>
-              </div>
-
-              <div className='mb-2 text-[10px] text-neutral-500 dark:text-neutral-200 flex-shrink-0'>
-                {fileSearchStatusText}
-                {isFileSearchMode && fileSearchData?.truncated ? ' - Results limited' : ''}
-              </div>
-
-              {/* File list */}
-              <div className='flex-1 overflow-y-auto no-scrollbar'>
-                {!isFileSearchMode && isLoadingFiles && (
-                  <div className='text-[10px] text-neutral-500 dark:text-neutral-400 py-1'>Loading files...</div>
-                )}
-                {!isFileSearchMode && filesError && (
-                  <div className='text-[10px] text-red-500 dark:text-red-400 py-1'>
-                    {filesError instanceof Error ? filesError.message : 'Failed to load files'}
-                  </div>
-                )}
-                {!isFileSearchMode && directoryData?.files && directoryData.files.length === 0 && !isLoadingFiles && (
-                  <div className='text-[10px] text-neutral-500 dark:text-neutral-400 py-1'>Empty directory</div>
-                )}
-
-                {isFileSearchMode && isSearchingFiles && (
-                  <div className='text-[10px] text-neutral-500 dark:text-neutral-400 py-1'>
-                    Searching subdirectories...
-                  </div>
-                )}
-                {isFileSearchMode && fileSearchError && (
-                  <div className='text-[10px] text-red-500 dark:text-red-400 py-1'>
-                    {fileSearchError instanceof Error ? fileSearchError.message : 'Failed to search files'}
-                  </div>
-                )}
-                {isFileSearchMode && !isSearchingFiles && !fileSearchError && displayedDirectoryFiles.length === 0 && (
-                  <div className='text-[10px] text-neutral-500 dark:text-neutral-400 py-1'>No matches</div>
-                )}
-
-                {displayedDirectoryFiles.map(file => (
-                  <div
-                    key={`${isFileSearchMode ? 'search' : 'list'}-${file.path}`}
-                    className='flex items-center gap-1.5 my-0.5 px-1 py-1 text-[13px] transition-colors group'
-                  >
-                    <div
-                      role='button'
-                      tabIndex={0}
-                      onClick={() => handleFileClick(file)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          handleFileClick(file)
-                        }
-                      }}
-                      className={`flex items-center gap-1.5 flex-1 min-w-0 ${
-                        file.isDirectory
-                          ? 'cursor-pointer hover:text-neutral-900 dark:hover:text-neutral-100'
-                          : 'cursor-default text-neutral-500 dark:text-neutral-400'
-                      }`}
-                      title={file.path}
-                    >
-                      <i
-                        className={`bx ${file.isDirectory ? 'bx-folder text-amber-500' : 'bx-file text-neutral-400'} text-sm flex-shrink-0`}
-                      />
-                      <div className='min-w-0 flex-1'>
-                        <div className='truncate text-neutral-700 dark:text-neutral-300'>{file.name}</div>
-                        {isFileSearchMode && file.relativePath && file.relativePath !== file.name && (
-                          <div className='truncate text-[10px] text-neutral-500 dark:text-neutral-400'>
-                            {file.relativePath}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    {!file.isDirectory && (
-                      <button
-                        onClick={e => {
-                          e.stopPropagation()
-                          void openFileEditor(file.path, { relativePath: file.relativePath })
-                        }}
-                        className={`p-1 rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors flex-shrink-0 ${
-                          activeFileEditorPath === file.path
-                            ? 'opacity-100 bg-neutral-200 dark:bg-neutral-700/60'
-                            : 'opacity-0 group-hover:opacity-100'
-                        }`}
-                        title='Open in editor'
-                      >
-                        <i className='bx bx-pencil text-sm text-neutral-600 dark:text-neutral-300' />
-                      </button>
-                    )}
-                    {onFilePathInsert && (
-                      <button
-                        onClick={e => {
-                          e.stopPropagation()
-                          onFilePathInsert(file.path)
-                        }}
-                        className='p-0.5 rounded hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors opacity-0 group-hover:opacity-100 flex-shrink-0'
-                        title='Insert path to input'
-                      >
-                        <i className='bx bx-plus text-sm text-neutral-600 dark:text-neutral-400' />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <RightBarFileExplorer
+                workspacePath={ccCwd}
+                currentPath={currentPath}
+                canGoBack={pathHistory.length > 0}
+                query={fileSearchQuery}
+                isSearch={isFileSearchMode}
+                followGitignore={followGitignore}
+                respectingGitignore={fileSearchData?.respectingGitignore}
+                truncated={fileSearchData?.truncated}
+                loading={isFileSearchMode ? isSearchingFiles : isLoadingFiles}
+                error={isFileSearchMode ? fileSearchError : filesError}
+                files={displayedDirectoryFiles}
+                activeFilePath={activeFileEditor?.path}
+                onGoToRoot={handleGoToRoot}
+                onGoBack={handleGoBack}
+                onQueryChange={setFileSearchQuery}
+                onClearSearch={handleClearFileSearch}
+                onToggleGitignore={() => setFollowGitignore(value => !value)}
+                onOpenDirectory={handleFileClick}
+                onOpenFile={file => void openFileEditor(file.path, { relativePath: file.relativePath })}
+                onOpenTerminal={() => void openNewTerminalDock(currentPath || ccCwd)}
+                onInsertPath={onFilePathInsert}
+              />
             </div>
           )}
 
@@ -2710,7 +2543,8 @@ const RightBar: React.FC<RightBarProps> = ({
               aria-valuenow={Math.round(explorerSplitPercent)}
               tabIndex={0}
               title='Drag to resize file explorer; double-click to reset'
-              className={`group relative z-30 h-2 shrink-0 touch-none cursor-row-resize select-none outline-none focus-visible:bg-neutral-200 dark:focus-visible:bg-neutral-800 ${isResizingExplorer ? 'bg-neutral-200/60 dark:bg-neutral-800/60' : ''}`}
+              data-resizing={isResizingExplorer}
+              className='right-bar-explorer-resize group relative z-30 h-2 shrink-0 touch-none cursor-row-resize select-none rounded-full'
               onPointerDown={event => {
                 if (event.button !== 0 || !event.isPrimary) return
                 const height = explorerPanelRef.current?.getBoundingClientRect().height || 0
@@ -2753,7 +2587,9 @@ const RightBar: React.FC<RightBarProps> = ({
                 })
               }}
             >
-              <div className={`absolute inset-x-0 top-1/2 h-px transition-colors ${isResizingExplorer ? 'bg-neutral-400 dark:bg-neutral-500' : 'bg-neutral-200 group-hover:bg-neutral-400 dark:bg-neutral-800 dark:group-hover:bg-neutral-500'}`} />
+              <span aria-hidden='true' className={`absolute left-1/2 top-1/2 h-0.5 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                isResizingExplorer ? 'bg-current' : 'bg-stone-500/60 group-hover:bg-current group-focus-visible:bg-current dark:bg-stone-400/60'
+              }`} />
             </div>
           )}
 
@@ -3634,29 +3470,17 @@ const RightBar: React.FC<RightBarProps> = ({
                   )}
                 </div>
               </div>
+            ) : conversationId ? (
+              <ResearchNotePane
+                key={conversationId}
+                content={localNote}
+                onChange={handleNoteChange}
+                fallbackFileSearchRoot={currentPath || ccCwd || null}
+              />
             ) : (
-              // Note tab - show current conversation note editor
-              <>
-                {!conversationId ? (
-                  <div className='text-xs text-neutral-500 dark:text-neutral-400 px-2 py-1'>
-                    Select a conversation to add notes
-                  </div>
-                ) : (
-                  <div className='h-full flex flex-col'>
-                    <TextArea
-                      value={localNote}
-                      onChange={handleNoteChange}
-                      placeholder='Enter research notes for this conversation...'
-                      className='w-full resize-none flex-1 border-0 dark:border-0'
-                      minRows={undefined}
-                      maxRows={undefined}
-                      fillAvailableHeight={true}
-                      autoFocus={false}
-                      fallbackFileSearchRoot={currentPath || ccCwd || null}
-                    />
-                  </div>
-                )}
-              </>
+              <div className='text-xs text-neutral-500 dark:text-neutral-400 px-2 py-1'>
+                Select a conversation to add notes
+              </div>
             )}
           </div>
         </div>

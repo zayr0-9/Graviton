@@ -4,6 +4,7 @@ import { Search, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { TextField } from '..'
 import { ConversationId } from '../../../../../shared/types'
+import { CHAT_SEARCH_ROLES, type ChatSearchRole } from '../../../shared/chatSearch'
 import { getActionPopoverThemeStyle } from '../ActionPopover/actionPopoverTheme'
 import { getThemeModeColor, useCustomChatTheme, useHtmlDarkMode } from '../ThemeManager/themeConfig'
 import { useMotionPreferences } from '../motion'
@@ -16,8 +17,10 @@ export type SearchResultItem = {
   content: string
   conversationTitle?: string
   createdAt: string
-  highlighted?: string
+  role: Exclude<ChatSearchRole, 'all'>
 }
+
+const roleLabels: Record<ChatSearchRole, string> = { all: 'All', user: 'User', assistant: 'Assistant' }
 
 type Variant = 'neutral' | 'secondary'
 type InputRounding = 'default' | 'full'
@@ -28,6 +31,13 @@ export interface SearchListProps {
   onSubmit: () => void
   results: SearchResultItem[]
   loading?: boolean
+  failed: boolean
+  submitted: boolean
+  role: ChatSearchRole
+  onRoleChange: (role: ChatSearchRole) => void
+  onLoadMore?: () => void
+  loadingMore: boolean
+  loadMoreFailed: boolean
   onResultClick: (conversationId: ConversationId, messageId: string) => void
   placeholder?: string
   className?: string
@@ -51,6 +61,13 @@ const SearchList: React.FC<SearchListProps> = ({
   onSubmit,
   results,
   loading = false,
+  failed,
+  submitted,
+  role,
+  onRoleChange,
+  onLoadMore,
+  loadingMore,
+  loadMoreFailed,
   onResultClick,
   placeholder = 'Search messages...',
   className = '',
@@ -128,8 +145,8 @@ const SearchList: React.FC<SearchListProps> = ({
   }, [])
 
   useEffect(() => {
-    if (!value.trim()) setIsOpen(false)
-  }, [value])
+    if (!submitted) setIsOpen(false)
+  }, [submitted])
 
   useEffect(() => {
     if (!isOpen) return
@@ -206,7 +223,7 @@ const SearchList: React.FC<SearchListProps> = ({
           id={panelId}
           role='region'
           aria-label='Chat search results'
-          aria-busy={loading}
+          aria-busy={loading || loadingMore}
           className='search-list-panel fixed flex flex-col overflow-hidden rounded-[26px] p-2 backdrop-blur-2xl'
           initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: dropdownPosition.opensUpward ? -8 : 8, scale: 0.97 }}
           animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
@@ -239,7 +256,9 @@ const SearchList: React.FC<SearchListProps> = ({
             <div className='min-w-0'>
               <h2 className='text-sm font-semibold'>Search results</h2>
               <p className='search-list-muted mt-0.5 text-xs' role='status'>
-                {loading ? 'Searching messages…' : `${results.length} ${results.length === 1 ? 'match' : 'matches'}`}
+                {loading ? 'Searching messages…' : failed ? 'Search failed' : onLoadMore
+                  ? `${results.length} matches loaded`
+                  : `${results.length} ${results.length === 1 ? 'match' : 'matches'}`}
               </p>
             </div>
             <button
@@ -252,14 +271,29 @@ const SearchList: React.FC<SearchListProps> = ({
               <X size={16} strokeWidth={2.25} aria-hidden='true' />
             </button>
           </div>
+          <div role='group' aria-label='Message role' className='flex shrink-0 flex-wrap gap-1 px-3 pb-2'>
+            {CHAT_SEARCH_ROLES.map(option => (
+              <button
+                key={option}
+                type='button'
+                aria-pressed={role === option}
+                onClick={() => onRoleChange(option)}
+                className='search-list-control search-list-filter rounded-full px-3 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400/70 dark:focus-visible:ring-orange-400/70'
+              >
+                {roleLabels[option]}
+              </button>
+            ))}
+          </div>
           <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain thin-scrollbar'>
-            {loading || results.length === 0 ? (
+            {loading || failed || results.length === 0 ? (
               <div className='search-list-muted flex min-h-40 flex-col items-center justify-center gap-3 px-4 py-8 text-center'>
                 <span className='search-list-control flex h-11 w-11 items-center justify-center rounded-full'>
                   <Search size={18} strokeWidth={2.25} aria-hidden='true' />
                 </span>
-                <p className='text-sm'>{loading ? 'Looking through your chats…' : 'No matching messages'}</p>
-                {!loading && <p className='text-xs'>Try a different word or phrase.</p>}
+                <p className='text-sm'>{loading ? 'Looking through your chats…' : failed ? 'Could not search chats' : 'No matching messages'}</p>
+                {failed && (
+                  <button type='button' onClick={onSubmit} className='search-list-control rounded-full px-3 py-1.5 text-xs'>Try again</button>
+                )}
               </div>
             ) : (
               <ul className='space-y-1'>
@@ -280,7 +314,7 @@ const SearchList: React.FC<SearchListProps> = ({
                           {res.conversationTitle || `Conv ${res.conversationId}`}
                         </span>
                         <time className='search-list-muted shrink-0 text-[11px]' dateTime={res.createdAt} title={new Date(res.createdAt).toLocaleString()}>
-                          {new Date(res.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                          {roleLabels[res.role]} · {new Date(res.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
                         </time>
                       </div>
                       <span className='mt-2 line-clamp-6 whitespace-pre-wrap break-words text-xs leading-relaxed'>
@@ -290,6 +324,18 @@ const SearchList: React.FC<SearchListProps> = ({
                   </li>
                 ))}
               </ul>
+            )}
+            {onLoadMore && !failed && (
+              <div className='flex justify-center p-3'>
+                <button
+                  type='button'
+                  onClick={onLoadMore}
+                  disabled={loadingMore}
+                  className='search-list-control rounded-full px-4 py-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400/70 dark:focus-visible:ring-orange-400/70'
+                >
+                  {loadingMore ? 'Loading…' : loadMoreFailed ? 'Retry loading more' : 'Load more'}
+                </button>
+              </div>
             )}
           </div>
         </SearchResultsPanel>

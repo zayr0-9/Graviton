@@ -1,3 +1,4 @@
+import '../../features/chats/__testSupport__/localStorageShim'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

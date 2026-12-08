@@ -18,6 +18,57 @@ if (!process.versions.electron) {
     const auth = { epoch, app: slot('app'), codex: slot('codex'), user: { id: uid, email: 'local@localhost' } }
     const project = { id: 'p1', user_id: uid, name: 'Fixture project', storage_mode: 'local', created_at: now, updated_at: now }
     const conversation = { id: 'c1', project_id: 'p1', user_id: uid, title: 'Fixture conversation', storage_mode: 'local', cwd: null, created_at: now, updated_at: now }
+    const rightBarOnly = process.argv.includes('--right-bar')
+    const agentPermissionsOnly = process.argv.includes('--agent-permissions')
+    let rejectNextApproval = agentPermissionsOnly
+    const noteMarkdown = '# Work notes\n\nRead **the plan** before starting.'
+    const noteWrites = []
+    const readmePath = '/fixtures/workspace/docs/README.MD'
+    const guidePath = '/fixtures/workspace/docs/guide.md'
+    const plainPath = '/fixtures/workspace/plain.txt'
+    const readmeMarkdown = '# Workspace readme\n\nRead **the guide**: [Open guide](./guide.md).\n\n| Key | Value |\n| --- | --- |\n| Mode | Preview |'
+    const fileContents = new Map([[readmePath, readmeMarkdown], [guidePath, '# Linked guide'], [plainPath, 'Plain text fixture']])
+    const fileReads = []; const fileWrites = []; const terminalCreates = []
+    if (rightBarOnly) {
+      conversation.cwd = '/fixtures/workspace'
+      conversation.research_note = noteMarkdown
+      const docsPath = path.posix.dirname(readmePath)
+      const entry = (file, isDirectory = false) => ({
+        path: file, name: path.posix.basename(file), relativePath: path.posix.relative(conversation.cwd, file), isDirectory,
+      })
+      host.get('/api/local/files', (req, res) => {
+        const location = req.query.path
+        res.json({ path: location, files: location === docsPath ? [entry(readmePath), entry(guidePath)] : [entry(docsPath, true), entry(plainPath)] })
+      })
+      host.get('/api/local/files/search', (req, res) => setTimeout(() => res.json({
+        path: req.query.path,
+        files: [readmePath, guidePath, plainPath].filter(file => file.toLowerCase().includes(req.query.query.toLowerCase())).map(file => entry(file)),
+        respectingGitignore: req.query.followGitignore === '1', truncated: req.query.followGitignore === '0',
+      }), 350))
+      host.get('/api/local/file-content', (req, res) => {
+        const file = req.query.path
+        fileReads.push(file)
+        if (!fileContents.has(file)) return res.status(404).json({ error: 'Fixture file not found' })
+        res.json({ path: file, content: fileContents.get(file), contentHash: 'fixture-hash' })
+      })
+      host.post('/api/local/file-content', (req, res) => {
+        fileWrites.push(req.body)
+        fileContents.set(req.body.path, req.body.content)
+        res.json({ saved: true, contentHash: 'fixture-saved-hash' })
+      })
+      host.get('/api/lsp/resolve', (req, res) => res.json({ available: false, filePath: req.query.path }))
+      host.patch('/api/gw/conversations/c1/research-note', (req, res) => {
+        noteWrites.push(req.body.researchNote)
+        conversation.research_note = req.body.researchNote
+        res.json(conversation)
+      })
+      host.post('/api/terminal/create', (_req, res) => {
+        terminalCreates.push('test-terminal')
+        res.json({ success: true, sessionId: 'test-terminal', cwd: conversation.cwd })
+      })
+      host.get('/api/terminal/test-terminal', (_req, res) => res.json({ events: [{ seq: 1, data: 'Fixture terminal ready' }], cursor: 1 }))
+      host.post('/api/terminal/test-terminal/resize', (_req, res) => res.json({ success: true }))
+    }
     let rows = []; let run; let seq = 0; let queued; let queueRevision = 0; let executions = 0; let decisions = 0
     const subscribers = new Set(); const frames = []; const receipts = new Map(); const unexpected = new Set()
     const bundle = await require('esbuild').build({ entryPoints: [path.join(__dirname, '../server/headlessServer/services/runSnapshotProjector.ts')], bundle: true, write: false, platform: 'node', format: 'cjs' })
@@ -47,6 +98,12 @@ if (!process.versions.electron) {
     host.get('/api/host/execution-preferences', (_req, res) => res.json({ hostId: 'fixture-host', epoch, revision: 0, values: {} }))
     host.get('/api/host/prompts', (_req, res) => res.json({ schema: 1, hostId: 'fixture-host', epoch, revision: 0, prompts: [] }))
     host.get('/api/host/changes', (_req, res) => res.json({ epoch, cursor: 0, reset: false, changes: [] }))
+    const registryBundle = await require('esbuild').build({ entryPoints: [path.join(__dirname, '../server/providerModelRegistry.ts')],
+      bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external' })
+    const registryModule = { exports: {} }
+    new Function('require', 'module', 'exports', registryBundle.outputFiles[0].text)(require, registryModule, registryModule.exports)
+    const registry = registryModule.exports.createProviderModelRegistry(root)
+    host.get('/api/host/provider-models', async (_req, res) => res.json(await registry.read()))
     host.get('/api/host/runs', (_req, res) => res.json({ runs: run ? [{ streamId: run.streamId, conversationId: 'c1', parentId: null, lineageId: null, createdAt: now }] : [] }))
     host.get(['/api/custom-tools', '/api/mcp/tools'], (_req, res) => res.json({ success: true, tools: [] }))
     host.get('/api/custom-tools/directory', (_req, res) => res.json({ success: true, directory: '/fixtures/tools' }))
@@ -61,6 +118,22 @@ if (!process.versions.electron) {
     host.get(['/api/gw/conversations', '/api/gw/conversations/recent'], (_req, res) => res.json([conversation]))
     host.get(['/api/gw/conversations/paginated', '/api/gw/conversations/by-project'], (_req, res) => res.json({ conversations: [conversation], nextCursor: null, hasMore: false }))
     host.get(['/api/app/conversations/c1', '/api/gw/conversations/c1'], (_req, res) => res.json(conversation))
+    const messageHistoryOnly = process.argv.includes('--message-history')
+    const edits = []
+    if (messageHistoryOnly) {
+      rows = [row('history-user', 'user', 'Original prompt', null)]
+      host.put('/api/gw/messages/history-user', (req, res) => {
+        edits.push(req.body.content)
+        rows[0] = { ...rows[0], ...req.body, revision: rows[0].revision + 1 }
+        res.json(rows[0])
+      })
+    }
+    const selectionCopyOnly = process.argv.includes('--selection-copy')
+    if (selectionCopyOnly) {
+      rows = [row('selection-fixture', 'assistant', 'Before **bold words** and [a link](https://example.com). After.\n\n- List item\n\n```js\nconst sample = 1\n```', null)]
+    }
+    const expandedPaddingOnly = process.argv.includes('--expanded-chat-padding')
+    if (expandedPaddingOnly) rows = [row('base', 'assistant', 'Expanded transcript fixture. '.repeat(180), null)]
     const branchSmoke = process.argv.includes('--branch-loading')
     if (branchSmoke) rows = [row('base', 'user', 'Common ancestor', null), row('left', 'assistant', 'Remember this branch', 'base'),
       { ...row('right', 'assistant', 'Other fork content', 'base'), created_at: new Date(Date.now() + 5000).toISOString() }]
@@ -170,7 +243,19 @@ if (!process.versions.electron) {
     host.get('/api/conversations/c1/streams/:streamId/queue', (_req, res) => res.json(queue()))
     host.post('/api/conversations/c1/streams/:streamId/queue', (req, res) => { queued = { requestId: req.body.requestId, content: req.body.content, attachmentCount: 0, status: 'queued' }; queueRevision++; publish({ type: 'message_queue_updated', snapshot: queue() }); res.json({ streamId: run.streamId, snapshot: queue() }) })
     host.delete('/api/conversations/c1/streams/:streamId/queue/:requestId', (_req, res) => { queued = undefined; queueRevision++; publish({ type: 'message_queue_updated', snapshot: queue() }); res.json(queue()) })
-    host.post('/api/resume', (req, res) => { if (req.body.decision !== 'allow_once') throw new Error('Unexpected answer'); decisions++; publish({ type: 'decision_settled', streamId: run.streamId, toolCallId: 'tc1', outcome: 'resolved', revision: 1 }); res.json({ success: true }) })
+    host.post('/api/resume', (req, res) => {
+      if (req.body.decision !== 'allow_once' || (agentPermissionsOnly &&
+          (req.body.streamId !== run?.streamId || req.body.toolCallId !== 'tc1' || req.body.kind !== 'permission'))) {
+        res.status(400).json({ error: 'Unexpected answer' })
+        return
+      }
+      if (rejectNextApproval) {
+        rejectNextApproval = false
+        res.status(503).json({ error: 'Synthetic failure' })
+        return
+      }
+      decisions++; publish({ type: 'decision_settled', streamId: run.streamId, toolCallId: 'tc1', outcome: 'resolved', revision: 1 }); res.json({ success: true })
+    })
     host.use('/api', (req, res) => { unexpected.add(`${req.method} ${req.path}`); res.status(500).json({ error: 'Unexpected fixture endpoint' }) })
     host.get('/blank', (_req, res) => res.send('<!doctype html><body>Fixture</body>'))
     host.use(express.static(path.join(__dirname, '../dist-browser')))
@@ -194,13 +279,13 @@ if (!process.versions.electron) {
     }
     const highlightedFilesOnly = process.argv.includes('--highlighted-files')
     const documentsOnly = process.argv.includes('--documents')
-    for (let i = 0; i < (highlightedFilesOnly || documentsOnly || inlineAppsOnly || compactContextOnly || groupedStepsOnly ? 1 : 2); i++) {
+    for (let i = 0; i < (highlightedFilesOnly || documentsOnly || inlineAppsOnly || compactContextOnly || groupedStepsOnly || messageHistoryOnly || selectionCopyOnly || expandedPaddingOnly || rightBarOnly ? 1 : 2); i++) {
       const window = new BrowserWindow({ show: false, width: i ? 390 : 1280, height: i ? 844 : 900, useContentSize: true, webPreferences: { contextIsolation: true, nodeIntegration: false, partition: `workspace-fixture-${i}` } }); windows.push(window)
       window.webContents.on('console-message', details => { if (details.level === 'error') console.error('Renderer:', details.message) })
       await window.loadURL(origin + '/blank')
       await window.webContents.executeJavaScript(`localStorage.setItem('currentProvider','Z.AI / GLM')`)
       if (inlineAppsOnly || groupedStepsOnly) await window.webContents.executeJavaScript(`localStorage.setItem('chat:groupToolReasoningRuns','true')`)
-      if (compactContextOnly) await window.webContents.executeJavaScript(`localStorage.setItem('chat:heimdallVisible','false')`)
+      if (compactContextOnly || documentsOnly) await window.webContents.executeJavaScript(`localStorage.setItem('chat:heimdallVisible','false')`)
       const firstSnapshot = snapshotQueries.length
       await window.loadURL(origin + '/#/chat/p1/c1' + (branchSmoke && i === 1 ? '#left' : ''))
       await wait(window, `!!document.querySelector('textarea[placeholder="Type your message..."]')`, 'Composer missing')
@@ -209,6 +294,648 @@ if (!process.versions.electron) {
         if (!snapshotQueries.slice(firstSnapshot).length || snapshotQueries.slice(firstSnapshot).some(q => q.scope !== 'branch')) throw new Error('Phone fetched a full conversation on entry')
       }
       if (await window.webContents.executeJavaScript('!!window.electronAPI')) throw new Error('Unexpected preload')
+    }
+    if (agentPermissionsOnly) {
+      const [desktop, phone] = windows
+      const permission = '[data-agent-permission]'
+      const inChat = `Array.from(document.querySelectorAll('[data-chat-pane-composer] h3')).some(heading => heading.textContent === 'Permission requested')`
+      const setRoute = (window, route) => window.webContents.executeJavaScript(`location.hash = ${JSON.stringify(route)}; void 0`)
+      const originalPrompt = 'Check the original background prompt'
+      await fill(desktop, originalPrompt)
+      await click(desktop, 'button[title="Send message"]')
+      for (const window of [desktop, phone]) await wait(window, `${inChat} && !document.querySelector('${permission}')`, 'Chat did not own its permission')
+      await setRoute(desktop, '/settings')
+      await wait(desktop, `document.querySelector('.agents-pill ${permission}')?.textContent.includes(${JSON.stringify(originalPrompt)})`, 'Compact pill did not show the background approval and prompt')
+      await click(desktop, 'button[aria-label="Expand agents"]')
+      await wait(desktop, `!!document.querySelector('[data-agent-fork-key] ${permission}')`, 'Expanded fork did not expose the approval')
+      await setRoute(desktop, '/chat/p1/c1')
+      await wait(desktop, `${inChat} && !document.querySelector('${permission}')`, 'Approval did not hand back to Chat')
+      await setRoute(desktop, '/settings')
+      await wait(desktop, `!!document.querySelector('${permission}')`, 'Background permission disappeared on navigation')
+      const allow = () => desktop.webContents.executeJavaScript(`Array.from(document.querySelectorAll('${permission} button')).find(button => button.textContent === 'Allow Once').click()`)
+      await allow()
+      await wait(desktop, `document.querySelector('${permission} [role="status"]')?.textContent.includes('Try again')`, 'Retryable failure did not appear beside the permission')
+      await allow()
+      await wait(desktop, `!document.querySelector('${permission}')`, 'Agents permission did not settle')
+      await wait(phone, `!(${inChat})`, 'Second observer did not receive settlement')
+      if (decisions !== 1 || executions !== 1) throw new Error('Approval targeted an unexpected run or was sent more than once')
+      console.log('PASS Agents permission: compact prompt, expanded card, Chat handoff, and exact cross-client settlement')
+      exit = 0
+      return
+    }
+    if (rightBarOnly) {
+      const win = windows[0]
+      const execute = code => win.webContents.executeJavaScript(code)
+      const aside = `document.querySelector('aside[aria-label="Research Notes"]')`
+      const noteHeading = `${aside}?.querySelector('.chat-markdown h1')`
+      const editToggle = 'button[aria-label="Edit note Markdown"]'
+      const editor = 'textarea[aria-label="Note Markdown"]'
+      const sidebarHandle = '[role="separator"][aria-label="Drag to resize right sidebar"]'
+      const dockHandle = '[role="separator"][aria-label="Drag to resize dock"]'
+      if (await execute(`!!document.querySelector('button[aria-label="Expand sidebar"]')`)) await click(win, 'button[aria-label="Expand sidebar"]')
+      await wait(win, `${noteHeading}?.textContent === 'Work notes' && ${aside}.querySelector('.chat-markdown strong')?.textContent === 'the plan'`, 'Saved note did not render as Markdown')
+      const explorer = `document.querySelector('[aria-label="File explorer"]')`
+      const search = `${explorer}?.querySelector('input[type="search"]')`
+      const filter = `${explorer}?.querySelector('[role="switch"]')`
+      const folderButton = `button[title=${JSON.stringify(path.posix.dirname(readmePath))}]`
+      const toolbarAlignment = `(() => {
+        const toolbar = document.querySelector('.right-bar-workspace-toolbar');
+        if (!toolbar) return false;
+        const [toggle, browser] = Array.from(toolbar.querySelectorAll('button'), button => button.getBoundingClientRect());
+        return browser && toggle.height === 44 && browser.height === 44 && Math.abs(toggle.top - browser.top) < 0.5;
+      })()`
+      await click(win, 'button[aria-label="Collapse sidebar"]')
+      await wait(win, `(() => {
+        const left = document.querySelector('button[aria-label="Open sidebar panel"]');
+        const right = document.querySelector('button[aria-label="Expand sidebar"]');
+        return left && right && right.offsetWidth === left.offsetWidth && right.offsetHeight === left.offsetHeight &&
+          getComputedStyle(right).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+          getComputedStyle(right).color === getComputedStyle(left).color &&
+          right.getAttribute('aria-expanded') === 'false' && !!right.querySelector('.lucide-chevron-right');
+      })()`, 'Collapsed right opener does not match the left rail or lost its arrow')
+      await click(win, 'button[aria-label="Expand sidebar"]')
+      await wait(win, toolbarAlignment, 'Top sidebar controls are not aligned')
+      await wait(win, `!!${explorer}?.querySelector(${JSON.stringify(folderButton)})`, 'Explorer root did not load')
+      await click(win, folderButton)
+      await wait(win, `${explorer}?.querySelector('h2').getAttribute('aria-label') === 'Explorer: /docs' && ${explorer}.contains(document.activeElement) && ${explorer}.innerText.includes('README.MD')`, 'Folder navigation lost keyboard focus or failed to load')
+      await click(win, 'button[title="Go back"]')
+      await wait(win, `${explorer}?.querySelector('button[title="Go to root"]').disabled`, 'Back did not return to the project root')
+      await click(win, folderButton)
+      await click(win, 'button[title="Go to root"]')
+      await wait(win, `${explorer}?.querySelector('button[title="Go back"]').disabled`, 'Root did not clear directory history')
+      await click(win, 'button[title="Insert current directory path"]')
+      await wait(win, `document.querySelector('textarea[placeholder="Type your message..."]')?.value.includes('/fixtures/workspace')`, 'Explorer path was not inserted into chat')
+      await execute(`${search}.focus()`)
+      await win.webContents.insertText('readme')
+      await wait(win, `${explorer}?.querySelector('.t-skel').classList.contains('is-resetting') && ${explorer}.querySelector('.t-skel-content').inert`, 'Search loading did not show an inert skeleton')
+      await wait(win, `${explorer}?.querySelector('[aria-label="Search results"]')?.textContent.includes('docs/README.MD') && !${explorer}.querySelector('.t-skel-content').inert`, 'Search results did not reveal')
+      await click(win, 'button[role="switch"][aria-label="Respect .gitignore in file search"]')
+      await wait(win, `${filter}?.getAttribute('aria-checked') === 'false' && ${explorer}.innerText.includes('Results limited')`, 'Search did not re-run with .gitignore disabled')
+      await click(win, 'button[role="switch"][aria-label="Respect .gitignore in file search"]')
+      await wait(win, `${filter}?.getAttribute('aria-checked') === 'true'`, 'Search toggle did not restore .gitignore')
+      await wait(win, `!!${explorer}?.querySelector('[aria-label="Search results"]')`, 'Search results did not restore')
+      await execute(`${explorer}.querySelector('button[title="Clear search"]').focus()`)
+      const clearAnimated = await execute(`(() => {
+        ${explorer}.querySelector('button[title="Clear search"]').click();
+        return new Promise(resolve => requestAnimationFrame(() => resolve(!!${explorer}.querySelector('.is-clearing .t-clear-mirror'))));
+      })()`)
+      if (!clearAnimated) throw new Error('Explorer did not play the clear dissolve')
+      await wait(win, `${search}?.value === '' && document.activeElement === ${search} && !!${explorer}.querySelector('[aria-label="Directory contents"]') && !${explorer}.querySelector('.is-clearing')`, 'Clear did not restore focus and directory view or clean up its animation')
+      const split = `document.querySelector('[aria-label="Resize file explorer and lower panel"]')`
+      await execute(`${split}.focus(); ${split}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))`)
+      await wait(win, `${split}?.getAttribute('aria-valuenow') === '55'`, 'Explorer did not resize with the keyboard')
+      await execute(`${split}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
+      await wait(win, `${split}?.getAttribute('aria-valuenow') === '50'`, 'Explorer did not reset the split position')
+      await click(win, editToggle)
+      await wait(win, `document.querySelector(${JSON.stringify(editor)})?.value === ${JSON.stringify(noteMarkdown)}`, 'Editor did not open with the original Markdown')
+      const updatedMarkdown = '# Updated notes\n\nUse the new **checklist**.'
+      await execute(`document.querySelector(${JSON.stringify(editor)}).select()`)
+      await win.webContents.insertText(updatedMarkdown)
+      await click(win, editToggle)
+      await wait(win, `${noteHeading}?.textContent === 'Updated notes' && !document.querySelector(${JSON.stringify(editor)})`, 'Preview did not show the local edit')
+      for (let i = 0; i < 100 && noteWrites.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 50))
+      if (noteWrites.length !== 1 || noteWrites[0] !== updatedMarkdown) throw new Error('Notes did not autosave the raw Markdown exactly once')
+
+      for (const dark of [false, true]) {
+        for (const custom of [false, true]) {
+          await execute(`document.documentElement.classList.toggle('dark', ${dark});
+            localStorage.setItem('chat:customThemeEnabled', '${custom}');
+            localStorage.setItem('chat:customTheme', JSON.stringify({ colors: {
+              settingsCustomThemesButtonBg: { light: '#daeaff', dark: '#27354b' },
+              settingsCustomThemesButtonText: { light: '#123456', dark: '#ddeaff' },
+              composerToggleActiveBg: { light: '#f0e2ff', dark: '#332248' },
+              composerToggleActiveText: { light: '#572287', dark: '#f4ddff' },
+              settingsCustomThemesInnerCardBg: { light: '#eef6ff', dark: '#182437' },
+              settingsCustomThemesCardBg: { light: '#f2f7ff', dark: '#202a3b' },
+              toolJobsPrimaryText: { light: '#123456', dark: '#e1e2e3' },
+              toolJobsMutedText: { light: '#405b71', dark: '#b6c1d2' },
+              markdownHeadingText: { light: '#123456', dark: '#e1e2e3' },
+            } }));
+            window.dispatchEvent(new Event('chatCustomThemeChange'));`)
+          const checkContrast = editing => wait(win, `(() => {
+            const canvas = document.createElement('canvas').getContext('2d');
+            const backdrop = getComputedStyle(document.getElementById('root')).backgroundColor;
+            const luminance = (...colors) => {
+              for (const fill of [backdrop, ...colors]) {
+                canvas.fillStyle = fill; canvas.fillRect(0, 0, 1, 1);
+              }
+              const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+              return .2126 * r + .7152 * g + .0722 * b + .05;
+            };
+            const toggle = document.querySelector(${JSON.stringify(editToggle)});
+            const button = getComputedStyle(toggle);
+            const content = getComputedStyle(${editing ? `document.querySelector(${JSON.stringify(editor)})` : noteHeading});
+            const ratio = ({ color, backgroundColor }) => {
+              const bg = luminance(backgroundColor), fg = luminance(backgroundColor, color);
+              return Math.max(bg, fg) / Math.min(bg, fg);
+            };
+            return toggle.getAttribute('aria-pressed') === '${editing}' && ratio(button) >= 3 && ratio(content) >= 4.5 &&
+              (!${custom} || content.color === '${dark ? 'rgb(225, 226, 227)' : 'rgb(18, 52, 86)'}') &&
+              (!${custom} || button.color === '${editing ? (dark ? 'rgb(244, 221, 255)' : 'rgb(87, 34, 135)') : (dark ? 'rgb(221, 234, 255)' : 'rgb(18, 52, 86)')}');
+          })()`, `Notes contrast/theme failed (dark=${dark}, custom=${custom}, editing=${editing})`)
+          await checkContrast(false)
+          await wait(win, `(() => {
+            const section = ${explorer};
+            const field = getComputedStyle(section.querySelector('.explorer-search'));
+            const placeholder = getComputedStyle(${search}, '::placeholder').color;
+            const heading = getComputedStyle(section.querySelector('h2')).color;
+            const button = getComputedStyle(section.querySelector('button[title="Open terminal here"]'));
+            const track = getComputedStyle(section.querySelector('.t-toggle'));
+            const thumb = getComputedStyle(section.querySelector('.t-toggle-thumb'));
+            const surface = getComputedStyle(section).backgroundColor;
+            const toolbar = getComputedStyle(section.querySelector('.explorer-toolbar')).backgroundColor;
+            const backdrop = getComputedStyle(document.getElementById('root')).backgroundColor;
+            const ctx = document.createElement('canvas').getContext('2d');
+            const Y = (...colors) => {
+              ctx.clearRect(0, 0, 1, 1);
+              for (const fill of [backdrop, surface, ...colors]) { ctx.fillStyle = fill; ctx.fillRect(0, 0, 1, 1); }
+              const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data).map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+              return .2126 * r + .7152 * g + .0722 * b + .05;
+            };
+            const ratio = (a, b) => Math.max(a, b) / Math.min(a, b);
+            return ratio(Y(), Y(heading)) >= 4.5 && ratio(Y(field.backgroundColor), Y(field.backgroundColor, placeholder)) >= 4.5 &&
+              ratio(Y(toolbar, button.backgroundColor), Y(toolbar, button.backgroundColor, button.color)) >= 3 &&
+              ratio(Y(track.backgroundColor), Y(track.backgroundColor, thumb.backgroundColor)) >= 3 &&
+              (!${custom} || (heading === '${dark ? 'rgb(225, 226, 227)' : 'rgb(18, 52, 86)'}' && placeholder === '${dark ? 'rgb(182, 193, 210)' : 'rgb(64, 91, 113)'}'));
+          })()`, 'Explorer contrast or custom theme failed (dark=${dark}, custom=${custom})')
+          await click(win, editToggle)
+          await checkContrast(true)
+          await click(win, editToggle)
+        }
+      }
+
+      await click(win, 'button[title="Terminal sessions"]')
+      await execute(`[...${aside}.querySelectorAll('button')].find(button => button.textContent.trim() === 'New' && !button.disabled)?.click()`)
+      await wait(win, `!!document.querySelector(${JSON.stringify(dockHandle)}) && !!document.querySelector('.xterm')`, 'Terminal dock did not open')
+      await wait(win, `${aside}.innerText.includes('1 running')`, 'Terminal fixture did not connect')
+      await wait(win, toolbarAlignment, 'Docked sidebar controls are not aligned')
+      const width = element => execute(`Math.round((${element}).getBoundingClientRect().width)`)
+      const drag = async (selector, pixels) => {
+        const box = await execute(`(() => {
+          const handle = document.querySelector(${JSON.stringify(selector)});
+          if (!handle) throw new Error('Missing resize handle: ' + ${JSON.stringify(selector)});
+          const { left, top, width, height } = handle.getBoundingClientRect();
+          const x = Math.round(left + width / 2), y = Math.round(top + height / 2);
+          if (!handle.contains(document.elementFromPoint(x, y))) throw new Error('Resize handle is covered');
+          return { x, y };
+        })()`)
+        win.webContents.sendInputEvent({ type: 'mouseDown', ...box, button: 'left', clickCount: 1 })
+        await new Promise(resolve => setTimeout(resolve, 50))
+        win.webContents.sendInputEvent({ type: 'mouseMove', x: box.x + pixels, y: box.y })
+        win.webContents.sendInputEvent({ type: 'mouseUp', x: box.x + pixels, y: box.y, button: 'left', clickCount: 1 })
+      }
+      const startingWidth = await width(aside)
+      await drag(sidebarHandle, -70)
+      await wait(win, `${aside}.clientWidth >= ${startingWidth + 45}`, 'Sidebar did not widen with the terminal open')
+      const widened = await width(aside)
+      await drag(sidebarHandle, 45)
+      await wait(win, `${aside}.clientWidth <= ${widened - 30}`, 'Sidebar did not narrow with the terminal open')
+      const sidebarWidth = await width(aside)
+      const dock = `document.querySelector(${JSON.stringify(dockHandle)})?.parentElement.parentElement`
+      const dockWidth = await width(dock)
+      await drag(dockHandle, 45)
+      await wait(win, `(${dock})?.clientWidth <= ${dockWidth - 30} && ${aside}.clientWidth === ${sidebarWidth}`, 'Dock resize was not independent of sidebar width')
+      const readmeTab = `[role="tab"][title=${JSON.stringify(readmePath)}]`
+      const guideTab = `[role="tab"][title=${JSON.stringify(guidePath)}]`
+      const terminalTab = await execute(`(() => { const tab = document.querySelector('[role="tab"][aria-selected="true"]'); return tab.title })()`)
+      const preview = 'document.querySelector(\'[aria-label="Markdown preview"]\')'
+      const fileToggle = 'button[aria-label="Edit file Markdown"]'
+      const readerControls = `document.querySelector('[aria-label="Markdown reader controls"]')`
+      const zoomInput = `${readerControls}?.querySelector('input[type="range"]')`
+      const fontSizeInput = `${readerControls}?.querySelector('select')`
+      const renderedMarkdown = `${preview}?.querySelector('.chat-markdown')`
+      const openFromExplorer = file => execute(`document.querySelector('.explorer-entry[title=${JSON.stringify(file)}]')?.closest('li').querySelector('button[title="Open in editor"]')?.click()`)
+      await click(win, folderButton)
+      await wait(win, `${explorer}.innerText.includes('README.MD')`, 'Docs folder did not reopen')
+      await openFromExplorer(readmePath)
+      await wait(win, `!!${explorer}.querySelector('li[aria-current="true"]')?.textContent.includes('README.MD')`, 'Open file was not highlighted in the Explorer')
+      await wait(win, `${preview}?.querySelector('h1')?.textContent === 'Workspace readme' && ${preview}.querySelector('strong')?.textContent === 'the guide' && !!${preview}.querySelector('table') && !document.querySelector('.monaco-editor')`, 'Markdown file did not open as rendered Markdown in the file tab')
+      await execute(`${preview}.querySelector('a').click()`)
+      await wait(win, `${preview}?.querySelector('h1')?.textContent === 'Linked guide' && document.querySelector(${JSON.stringify(guideTab)})?.getAttribute('aria-selected') === 'true'`, 'Relative link did not open the file next to the Markdown document')
+      await click(win, readmeTab)
+      for (const dark of [false, true]) {
+        for (const custom of [false, true]) {
+          await execute(`document.documentElement.classList.toggle('dark', ${dark});
+            localStorage.setItem('chat:customThemeEnabled', '${custom}');
+            window.dispatchEvent(new Event('chatCustomThemeChange'));`)
+          await wait(win, `(() => {
+            const surface = ${preview};
+            if (!surface) return false;
+            const ctx = document.createElement('canvas').getContext('2d');
+            const base = getComputedStyle(document.getElementById('root')).backgroundColor;
+            const pane = getComputedStyle(surface.closest('section')).backgroundColor;
+            const content = getComputedStyle(surface.parentElement).backgroundColor;
+            const heading = getComputedStyle(surface.querySelector('h1')).color;
+            const toggle = getComputedStyle(document.querySelector(${JSON.stringify(fileToggle)}));
+            const controls = getComputedStyle(${readerControls});
+            const size = getComputedStyle(${fontSizeInput});
+            const slider = getComputedStyle(${zoomInput});
+            const Y = (...colors) => {
+              for (const fill of [base, pane, ...colors]) { ctx.fillStyle = fill; ctx.fillRect(0, 0, 1, 1); }
+              const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+              return .2126 * r + .7152 * g + .0722 * b + .05;
+            };
+            const ratio = (a, b) => Math.max(a, b) / Math.min(a, b);
+            const controlBg = controls.backgroundColor;
+            return ratio(Y(content), Y(content, heading)) >= 4.5 && ratio(Y(toggle.backgroundColor), Y(toggle.backgroundColor, toggle.color)) >= 3 &&
+              ratio(Y(controlBg), Y(controlBg, controls.color)) >= 4.5 && ratio(Y(controlBg), Y(controlBg, slider.accentColor)) >= 3 &&
+              ratio(Y(controlBg, size.backgroundColor), Y(controlBg, size.backgroundColor, size.color)) >= 4.5 &&
+              (!${custom} || (content === '${dark ? 'rgb(24, 36, 55)' : 'rgb(238, 246, 255)'}' && heading === '${dark ? 'rgb(225, 226, 227)' : 'rgb(18, 52, 86)'}' &&
+                controlBg === '${dark ? 'rgb(32, 42, 59)' : 'rgb(242, 247, 255)'}' && slider.accentColor === '${dark ? 'rgb(244, 221, 255)' : 'rgb(87, 34, 135)'}'));
+          })()`, `File preview contrast/theme failed (dark=${dark}, custom=${custom})`)
+        }
+      }
+      const speed = () => execute(`getComputedStyle(document.querySelector(${JSON.stringify(fileToggle)}).querySelector('.t-icon')).transitionDuration`)
+      if (!parseFloat(await speed())) throw new Error('Markdown toggle motion missing at normal motion preference')
+      const cdp = win.webContents.debugger
+      cdp.attach('1.3')
+      try {
+        await cdp.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+        if (parseFloat(await speed()) !== 0) throw new Error('Markdown toggle animates with reduced motion')
+        const noExplorerMotion = await execute(`(() => {
+          const section = ${explorer};
+          return getComputedStyle(section.querySelector('.t-toggle-thumb')).animationName === 'none' &&
+            ['.t-skel-content', '.explorer-icon', '.explorer-row-actions'].every(selector => parseFloat(getComputedStyle(section.querySelector(selector)).transitionDuration) === 0);
+        })()`)
+        if (!noExplorerMotion) throw new Error('Explorer animates with reduced motion')
+        await execute(`${search}.focus()`)
+        await win.webContents.insertText('plain')
+        await click(win, 'button[title="Clear search"]')
+        if (await execute(`!!${explorer}.querySelector('.is-clearing')`)) throw new Error('Explorer played clear dissolve with reduced motion')
+      } finally {
+        cdp.detach()
+      }
+
+      const textWidth = `(() => {
+        const text = ${renderedMarkdown}.querySelector('h1').firstChild;
+        const range = document.createRange();
+        range.setStart(text, 0); range.setEnd(text, 4);
+        return range.getBoundingClientRect().width;
+      })()`
+      const defaultWidth = await execute(textWidth)
+      await wait(win, `${zoomInput}.value === '100' && ${fontSizeInput}.value === '13' && getComputedStyle(${renderedMarkdown}).fontSize === '13px'`, 'Markdown reader defaults are wrong')
+      const defaultViewportWidth = await width(preview)
+      cdp.attach('1.3')
+      try {
+        await cdp.sendCommand('Page.bringToFront')
+        await execute(`(${zoomInput}).focus()`)
+        await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
+        await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
+      } finally {
+        cdp.detach()
+      }
+      await wait(win, `${zoomInput}.getAttribute('aria-valuetext') === '200%' && getComputedStyle(${renderedMarkdown}).fontSize === '13px' && ${textWidth} >= ${defaultWidth * 1.95}`, 'Zoom did not scale the document independently of its font size')
+      if (await width(preview) !== defaultViewportWidth) throw new Error('Zoom resized the preview viewport')
+      await execute(`const size = ${fontSizeInput}; size.value = '18'; size.dispatchEvent(new Event('change', { bubbles: true }));`)
+      await wait(win, `${zoomInput}.value === '200' && getComputedStyle(${renderedMarkdown}).fontSize === '18px' && ${textWidth} > ${defaultWidth * 2.5}`, 'Font size did not resize Markdown independently of zoom')
+
+      const monaco = 'document.querySelector(".monaco-editor")'
+      const source = `${monaco}?.querySelector('.view-lines')?.textContent`
+      await click(win, fileToggle)
+      await wait(win, `${source}?.includes('Workspace') && !${preview} && !${readerControls} && getComputedStyle(${monaco}.querySelector('.view-lines')).fontSize === '13px'`, 'Reader controls affected the Monaco source view')
+      const editedReadme = '# Unsaved Markdown\n\nStill **the same file**.'
+      cdp.attach('1.3')
+      try {
+        await cdp.sendCommand('Page.bringToFront')
+        const point = await execute(`(() => {
+          const { left, top } = ${monaco}.querySelector('.view-lines').getBoundingClientRect();
+          return { x: Math.round(left + 16), y: Math.round(top + 8) };
+        })()`)
+        await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+        await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+        await wait(win, `${monaco}.contains(document.activeElement)`, 'Monaco failed to take keyboard focus')
+        const modifiers = process.platform === 'darwin' ? 4 : 2 // Meta or Control (CDP bitmask).
+        const selectAll = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers }
+        await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...selectAll })
+        await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...selectAll })
+        await cdp.sendCommand('Input.insertText', { text: editedReadme })
+      } finally {
+        cdp.detach()
+      }
+      await wait(win, `${source}?.includes('Unsaved')`, 'Monaco did not receive the source edit')
+      const toggle = `document.querySelector(${JSON.stringify(fileToggle)})`
+      await execute(`window.markdownSmokeEditor = ${monaco}; ${toggle}.focus(); ${toggle}.click()`)
+      await wait(win, `${preview}?.querySelector('h1')?.textContent === 'Unsaved Markdown' && document.activeElement === ${toggle} && ${monaco}.getClientRects().length === 0 && !!${monaco}.closest('[inert]')`, 'Preview did not show unsaved Markdown, hide Monaco, or keep toggle focus')
+      if (fileWrites.length) throw new Error('Switching to preview unexpectedly saved the file')
+      await click(win, fileToggle)
+      await wait(win, `${source}?.includes('Unsaved') && ${monaco} === window.markdownSmokeEditor && ${monaco}.getClientRects().length > 0`, 'Markdown source or its Monaco widget did not survive the preview round trip')
+      await click(win, 'button[title="Go to root"]')
+      await wait(win, `${explorer}.innerText.includes('plain.txt')`, 'Root did not restore plain text entry')
+      await openFromExplorer(plainPath)
+      await wait(win, `${source}?.includes('Plain') && !${toggle}`, 'Non-Markdown files did not remain source-only')
+      await click(win, readmeTab)
+      await wait(win, `${source}?.includes('Unsaved') && ${toggle}?.getAttribute('aria-pressed') === 'true'`, 'Switching tabs lost the Markdown source mode or draft')
+      await click(win, fileToggle)
+      await wait(win, `${zoomInput}?.value === '200' && ${fontSizeInput}?.value === '18'`, 'Reader settings did not survive switching modes and file tabs')
+      await execute(`[...${preview}.closest('section').querySelectorAll('header button')].find(button => button.textContent.trim() === 'Save').click()`)
+      await wait(win, `!![...${preview}.closest('section').querySelectorAll('header button')].find(button => button.textContent.trim() === 'Save' && button.disabled)`, 'Preview did not finish saving')
+      if (fileWrites.length !== 1 || fileWrites[0].content !== editedReadme || fileWrites[0].path !== readmePath || fileWrites[0].expectedHash !== 'fixture-hash') {
+        throw new Error(`Saving from preview did not use the existing file save contract: ${JSON.stringify(fileWrites)}`)
+      }
+      if (JSON.stringify(fileReads) !== JSON.stringify([readmePath, guidePath, plainPath])) throw new Error(`Unexpected file reads: ${fileReads.join(', ')}`)
+      await click(win, `[role="tab"][title=${JSON.stringify(terminalTab)}]`)
+      await wait(win, `!!document.querySelector('.xterm') && document.querySelector('.xterm-rows')?.textContent.includes('Fixture terminal ready') && !${preview}`, 'Terminal did not resume after visiting file tabs')
+      if (terminalCreates.length !== 1) throw new Error('Switching between file preview and terminal restarted the session')
+      if (unexpected.size) throw new Error(`Unexpected fixture API requests: ${[...unexpected].join(', ')}`)
+      console.log('Right bar smoke passed: Explorer navigation, search/filter/clear, top alignment, theme contrast and reduced motion; Notes autosave, disk Markdown preview/Edit/Save, reader controls, relative links, and independent terminal/dock behavior')
+      exit = 0; return
+    }
+    if (expandedPaddingOnly) {
+      const win = windows[0]
+      const slider = `document.getElementById('expanded-chat-padding')`
+      const transcript = `document.querySelector('[data-bottom-sentinel]')?.parentElement`
+      const padding = `(() => { const el = ${transcript}; if (!el) return [NaN, NaN]; const style = getComputedStyle(el); return [parseFloat(style.paddingInlineStart), parseFloat(style.paddingInlineEnd)] })()`
+      const toggleTree = label => win.webContents.executeJavaScript(`(() => {
+        const button = [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '${label}' || b.textContent.trim() === '${label}');
+        if (!button) throw new Error('Missing tree toggle: ${label}');
+        button.click();
+      })()`)
+      await wait(win, `document.body.innerText.includes('Expanded transcript fixture.')`, 'Fixture message did not render')
+      await wait(win, `${padding}.every(n => n === 0)`, 'Tree-visible transcript got extra padding')
+      await toggleTree('Hide tree view')
+      await wait(win, `${padding}.every(n => n === 48)`, 'Missing default expanded padding')
+      await win.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Comma', ctrlKey: true }))`)
+      await wait(win, `(${slider})?.value === '48'`, 'Expanded chat padding slider missing its default')
+      const moveSlider = value => win.webContents.executeJavaScript(`(() => {
+        const input = ${slider};
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '${value}');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`)
+      await moveSlider(0)
+      await wait(win, `${padding}.every(n => n === 0) && localStorage.getItem('chat:expandedPadding') === '0'`, 'Zero did not restore the base gutters')
+      await moveSlider(360)
+      // The 640px cap includes the space a classic native scrollbar may reserve.
+      await wait(win, `(() => { const [start, end] = ${padding}; const el = ${transcript}; return (${slider})?.max === '360' && start > 48 && start === end && el.offsetWidth - start - end >= 638 && localStorage.getItem('chat:expandedPadding') === '360' })()`, 'Slider did not save the new maximum or preserve readable width')
+
+      for (const dark of [false, true]) {
+        for (const custom of [false, true]) {
+          await win.webContents.executeJavaScript(`(() => {
+            document.documentElement.classList.toggle('dark', ${dark});
+            localStorage.setItem('chat:customThemeEnabled', '${custom}');
+            localStorage.setItem('chat:customTheme', JSON.stringify({colors:{settingsCustomThemesCardBg:{light:'#f3f7ff',dark:'#182437'},settingsCustomThemesTitleText:{light:'#123456',dark:'#e0ecff'},settingsCustomThemesPrimaryButtonBg:{light:'#1555a6',dark:'#84c5ff'}}}));
+            window.dispatchEvent(new Event('chatCustomThemeChange'));
+          })()`)
+          await wait(win, `(() => {
+            const input = ${slider};
+            const card = input.closest('section');
+            const accent = getComputedStyle(input).accentColor;
+            if (getComputedStyle(input).colorScheme !== '${dark ? 'dark' : 'normal'}') return false;
+            if (${custom} && accent !== '${dark ? 'rgb(132, 197, 255)' : 'rgb(21, 85, 166)'}') return false;
+            const ctx = document.createElement('canvas').getContext('2d');
+            const luminance = (color, backdrop) => {
+              ctx.fillStyle = '${dark ? 'black' : 'white'}'; ctx.fillRect(0, 0, 1, 1);
+              if (backdrop) { ctx.fillStyle = backdrop; ctx.fillRect(0, 0, 1, 1); }
+              ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1);
+              const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map(n => n / 255).map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+              return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            };
+            const bg = getComputedStyle(card).backgroundColor;
+            const contrast = color => { const a = luminance(color, bg) + 0.05, b = luminance(bg) + 0.05; return Math.max(a, b) / Math.min(a, b); };
+            return contrast(getComputedStyle(input.labels[0]).color) >= 4.5 && contrast(getComputedStyle(document.getElementById('expanded-chat-padding-help')).color) >= 4.5 && contrast(accent) >= 3;
+          })()`, 'Slider contrast or theme colors did not match (dark=' + dark + ', custom=' + custom + ')')
+        }
+      }
+
+      await click(win, 'button[aria-label="Close settings"]')
+      await wait(win, `!(${slider}) && (() => { const el = ${transcript}; return el.scrollHeight - el.clientHeight > 240 })()`, 'Scrollable transcript fixture missing')
+      // Use Chromium wheel input so the browser has to hit-test and scroll the empty gutter itself.
+      win.webContents.debugger.attach('1.3')
+      try {
+        await win.webContents.executeJavaScript(`(() => { const el = ${transcript}; el.scrollTop = (el.scrollHeight - el.clientHeight) / 2 })()`)
+        for (const [side, deltaY] of [['left', 120], ['right', -120]]) {
+          const pointer = await win.webContents.executeJavaScript(`(() => {
+            const el = ${transcript};
+            const pane = el.parentElement.getBoundingClientRect();
+            const content = el.querySelector('[data-bottom-sentinel]').getBoundingClientRect();
+            return {
+              x: ${side === 'left' ? '(pane.left + content.left)' : '(pane.right + content.right)'} / 2,
+              y: (pane.top + pane.bottom) / 2,
+              scrollTop: el.scrollTop,
+            };
+          })()`)
+          await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: pointer.x, y: pointer.y, deltaX: 0, deltaY })
+          await wait(win, `(${transcript}).scrollTop ${deltaY > 0 ? '>' : '<'} ${pointer.scrollTop}`, `Transcript did not scroll from the ${side} gutter`)
+        }
+      } finally {
+        win.webContents.debugger.detach()
+      }
+      const reloaded = new Promise(resolve => win.webContents.once('did-finish-load', resolve))
+      win.reload()
+      await reloaded
+      await wait(win, `${padding}.every(n => n > 48)`, 'Expanded padding did not survive reload')
+      win.setContentSize(390, 844)
+      await wait(win, `innerWidth <= 390 && ${padding}.every(n => n === 0)`, 'Narrow view should retain its base gutters')
+      win.setContentSize(1280, 900)
+      await wait(win, `${padding}.every(n => n > 48)`, 'Desktop padding did not return after resize')
+      await toggleTree('Show tree view')
+      await wait(win, `${padding}.every(n => n === 0)`, 'Reopening the branch tree did not restore split-view gutters')
+      console.log('Expanded chat padding smoke passed: both wheel gutters, slider, tree toggle, reload, responsive width, and light/dark/custom contrast')
+      exit = 0; return
+    }
+    if (process.argv.includes('--provider-models')) {
+      const win = windows[0]
+      const initialModel = `Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === 'glm-5.1')`
+      await wait(win, initialModel, 'Bundled model not shown')
+      const file = await registryModule.exports.ensureProviderModelsFile(root)
+      fs.writeFileSync(file, JSON.stringify({ version: 1, providers: { zai: {
+        models: [{ id: 'glm-4.6', label: 'Fixture model' }], hidden: ['glm-5.1'], defaultModel: 'glm-4.6',
+      } } }))
+      const settingsButton = text => `Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === ${JSON.stringify(text)})`
+      const section = `Array.from(document.querySelectorAll('section > button')).find(b => b.querySelector('span span')?.textContent === 'Provider models')`
+      await win.webContents.executeJavaScript(`location.hash = '/settings'`)
+      await wait(win, `!!(${section})`, 'Provider models settings missing')
+      await win.webContents.executeJavaScript(`(${section}).click()`)
+      const reload = async () => win.webContents.executeJavaScript(`(${settingsButton('Reload models')}).click()`)
+      await reload()
+      await wait(win, `document.querySelector('[role="status"]')?.textContent === 'Models reloaded.' || document.body.innerText.includes('Models reloaded.')`, 'Registry reload did not succeed')
+      if (await win.webContents.executeJavaScript(`!!(${settingsButton('Open model overrides')})`)) throw new Error('Browser unexpectedly exposes native file opening')
+      for (const dark of [false, true]) {
+        await win.webContents.executeJavaScript(`(()=>{
+          document.documentElement.classList.toggle('dark', ${dark});
+          localStorage.setItem('chat:customThemeEnabled','true');
+          localStorage.setItem('chat:customTheme',JSON.stringify({colors:{settingsSolidColorSectionBg:{light:'#ffffff',dark:'#142030'},toolJobsPrimaryText:{light:'#123456',dark:'#ffffff'},toolJobsMutedText:{light:'#304860',dark:'#d0e0f0'},settingsCustomThemesButtonText:{light:'#183250',dark:'#eef4fa'}}}));
+          window.dispatchEvent(new Event('chatCustomThemeChange'));
+        })()`)
+        await wait(win, `getComputedStyle(${settingsButton('Reload models')}).color === ${JSON.stringify(dark ? 'rgb(238, 244, 250)' : 'rgb(24, 50, 80)')}`, 'Registry button theme color mismatch')
+        await wait(win, `getComputedStyle((${section}).closest('section')).backgroundColor === ${JSON.stringify(dark ? 'rgb(20, 32, 48)' : 'rgb(255, 255, 255)')}`, 'Registry section theme color mismatch')
+      }
+      fs.writeFileSync(file, '{broken')
+      await reload()
+      await wait(win, `document.body.innerText.includes('Keeping the last valid model list.')`, 'Invalid registry warning missing')
+      for (const client of windows) {
+        await client.webContents.executeJavaScript(`location.hash = '/settings'`)
+        await wait(client, `!!(${section})`, 'Client could not open settings')
+        await client.webContents.executeJavaScript(`location.hash = '/chat/p1/c1'`)
+        await wait(client, `!!(${settingsButton('Fixture model')})`, 'Last valid custom label not visible in picker')
+        if (await client.webContents.executeJavaScript(initialModel)) throw new Error('Hidden model still visible')
+      }
+      console.log('PASS browser model registry override, invalid edit retention, shared picker, and light/dark custom theme controls')
+      exit = 0
+      return
+    }
+    if (selectionCopyOnly) {
+      const win = windows[0]
+      const execute = script => win.webContents.executeJavaScript(script)
+      const group = `document.querySelector('[role="group"][aria-label="Copy selection"]')`
+      const prose = `document.querySelector('[id="message-selection-fixture"] .chat-markdown')`
+      const escape = () => execute(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+      await wait(win, `${prose}?.querySelector('strong')?.textContent === 'bold words'`, 'Virtualized selection fixture did not render')
+      await execute(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.fixtureCopied = text } } })`)
+      const select = (start, startOffset, end, endOffset, atEdge = false) => execute(`(() => {
+        const prose = ${prose};
+        const start = prose.querySelector(${JSON.stringify(start)}).firstChild;
+        const end = prose.querySelector(${JSON.stringify(end)}).lastChild;
+        const range = document.createRange();
+        range.setStart(start, ${startOffset}); range.setEnd(end, ${endOffset === null ? 'end.length' : endOffset});
+        const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+        const rect = range.getBoundingClientRect();
+        start.parentElement.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true, clientX: ${atEdge ? 'innerWidth - 1' : 'rect.left'}, clientY: ${atEdge ? 'innerHeight - 1' : 'rect.top'} }));
+      })()`)
+      const assertCopy = async (label, expected, feedback) => {
+        await click(win, `button[aria-label="${label}"]`)
+        await wait(win, `window.fixtureCopied === ${JSON.stringify(expected)} && !!document.querySelector('button[aria-label="${feedback}"]')`, `${label} failed (expected ${JSON.stringify(expected)}, copied ${JSON.stringify(await execute('window.fixtureCopied'))})`)
+      }
+      await select('strong', 1, 'strong', 7, true)
+      await wait(win, `!!${group}`, 'Split copy group missing')
+      if (!await execute(`Array.from(${group}.children).every(button => {
+        const { right, bottom } = button.getBoundingClientRect(); return right < innerWidth && bottom < innerHeight;
+      })`)) throw new Error('A copy action is clipped by the edge of the viewport')
+      const controls = await execute(`Array.from(${group}.children, button => ({ title: button.title, bounds: button.getBoundingClientRect().toJSON(), icon: !!button.querySelector('svg') }))`)
+      if (controls.length !== 2 || controls[0].title !== 'Copy as plain text' || controls[1].title !== 'Copy as Markdown' ||
+          controls[0].bounds.right > controls[1].bounds.left || controls[0].bounds.width !== controls[1].bounds.width ||
+          controls[0].bounds.top !== controls[1].bounds.top || controls.some(control => !control.icon)) {
+        throw new Error(`Split copy buttons do not occupy equal left/right halves: ${JSON.stringify(controls)}`)
+      }
+      await execute('window.getSelection().removeAllRanges()') // The snapshot is independent of the live range.
+      await assertCopy('Copy as plain text', 'old wo', 'Copied as plain text')
+      await assertCopy('Copy as Markdown', '**old wo**', 'Copied as Markdown')
+      await escape()
+      await wait(win, `!${group}`, 'Escape did not dismiss the menu')
+      const [start, end] = await execute(`(() => {
+        const bold = ${prose}.querySelector('strong');
+        bold.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const text = bold.firstChild;
+        const range = document.createRange();
+        return [1, 7].map(offset => {
+          range.setStart(text, offset); range.collapse(true);
+          const rect = range.getBoundingClientRect();
+          return { x: rect.x, y: rect.y + rect.height / 2 };
+        });
+      })()`)
+      const cdp = win.webContents.debugger
+      cdp.attach('1.3')
+      try {
+        await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+        const mouse = (type, point, button, buttons) => cdp.sendCommand('Input.dispatchMouseEvent', { type, ...point, button, buttons, clickCount: type === 'mouseMoved' ? 0 : 1 })
+        await mouse('mouseMoved', start, 'none', 0)
+        await mouse('mousePressed', start, 'left', 1)
+        await mouse('mouseMoved', { x: (start.x + end.x) / 2, y: start.y }, 'left', 1)
+        await mouse('mouseMoved', end, 'left', 1)
+        await mouse('mouseReleased', end, 'left', 0)
+        const draggedText = await execute('window.getSelection().toString()')
+        if (draggedText !== 'old wo') {
+          const hit = await execute(`document.elementFromPoint(${start.x}, ${start.y})?.outerHTML.slice(0, 250)`)
+          throw new Error(`Mouse drag selected ${JSON.stringify(draggedText)} from ${JSON.stringify(start)} to ${JSON.stringify(end)} (hit: ${hit})`)
+        }
+        const midpoint = { x: (start.x + end.x) / 2, y: start.y }
+        await mouse('mousePressed', midpoint, 'right', 2)
+        await mouse('mouseReleased', midpoint, 'right', 0)
+        await wait(win, `!!${group}`, 'Mouse right-click did not open the split action')
+        const target = await execute(`(() => {
+          const { x, y, width, height } = ${group}.lastElementChild.getBoundingClientRect();
+          return { x: x + width / 2, y: y + height / 2 };
+        })()`)
+        await mouse('mouseMoved', target, 'none', 0)
+        await mouse('mousePressed', target, 'left', 1)
+        await mouse('mouseReleased', target, 'left', 0)
+        await wait(win, `window.fixtureCopied === '**old wo**' && ${group}?.lastElementChild.title === 'Copied as Markdown'`, 'Mouse click did not copy the Markdown selection')
+        await mouse('mouseMoved', { x: 1, y: 1 }, 'none', 0)
+      } finally {
+        cdp.detach()
+      }
+      await escape()
+      await select('strong', 0, 'a', null)
+      await assertCopy('Copy as Markdown', '**bold words** and [a link](https://example.com)', 'Copied as Markdown')
+      await escape()
+      await select('strong', 10, 'a', 0)
+      await assertCopy('Copy as Markdown', 'and', 'Copied as Markdown')
+      await escape()
+      await select('li', 0, 'li', null)
+      await assertCopy('Copy as Markdown', '- List item', 'Copied as Markdown')
+      await escape()
+      await select('pre .hljs-keyword', 0, 'pre .hljs-number', null)
+      await assertCopy('Copy as Markdown', '```js\nconst sample = 1\n```', 'Copied as Markdown')
+      await escape()
+      await select('strong', 0, 'strong', null)
+      for (const dark of [false, true]) {
+        for (const custom of [false, true]) {
+          const palette = dark ? ['#242435', '#e8e5ff'] : ['#eef4ff', '#20334d']
+          await execute(`document.documentElement.classList.toggle('dark', ${dark});
+            localStorage.setItem('chat:customTheme', JSON.stringify({ colors: {
+              settingsCustomThemesButtonBg: { light: '#eef4ff', dark: '#242435' },
+              settingsCustomThemesButtonText: { light: '#20334d', dark: '#e8e5ff' },
+            } }));
+            localStorage.setItem('chat:customThemeEnabled', '${custom}');
+            window.dispatchEvent(new Event('chatCustomThemeChange'))`)
+          await wait(win, `(() => {
+            const group = ${group};
+            const ctx = document.createElement('canvas').getContext('2d');
+            const color = (fill) => { ctx.fillStyle = fill; return ctx.fillStyle; };
+            const luminance = fill => {
+              ctx.fillStyle = fill; ctx.fillRect(0, 0, 1, 1);
+              const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3)
+                .map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+              return .2126 * r + .7152 * g + .0722 * b + .05;
+            };
+            return Array.from(group.children).every(button => {
+              const style = getComputedStyle(button);
+              if (${custom} && (color(style.backgroundColor) !== '${palette[0]}' || color(style.color) !== '${palette[1]}')) return false;
+              if (!${custom} && style.getPropertyValue('--selection-copy-bg').trim()) return false;
+              const bg = luminance(style.backgroundColor), fg = luminance(style.color);
+              return Math.max(bg, fg) / Math.min(bg, fg) >= 4.5;
+            });
+          })()`, `Split button contrast or theme tokens failed (dark=${dark}, custom=${custom})`)
+        }
+      }
+      await escape()
+      await execute(`window.getSelection().removeAllRanges(); ${prose}.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))`)
+      await wait(win, `!${group} && !!document.querySelector('.fixed > [role="toolbar"] button[title="Copy content"]')`, 'The regular message menu lost its copy action')
+      console.log('PASS virtualized chat split copy: partial formatting, exact clipboard payloads, dismissal, and light/dark theme contrast')
+      exit = 0; return
+    }
+    if (messageHistoryOnly) {
+      const win = windows[0]
+      const editButton = 'button[aria-label="Edit prompt"]'
+      const editor = 'textarea[placeholder="Edit your message..."]'
+      const composer = 'textarea[placeholder="Type your message..."]'
+      const selector = query => `document.querySelector(${JSON.stringify(query)})`
+      const key = (query, key) => win.webContents.executeJavaScript(`${selector(query)}.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ key, bubbles: true, cancelable: true })}))`)
+      const edit = async value => {
+        await click(win, editButton)
+        await wait(win, `!!${selector(editor)}`, 'Inline editor missing')
+        await win.webContents.executeJavaScript(`(() => { const input = ${selector(editor)}; input.focus(); input.select() })()`)
+        await win.webContents.insertText(value)
+        await wait(win, `${selector(editor)}.value === ${JSON.stringify(value)}`, 'Inline draft did not update')
+      }
+      await wait(win, `!!${selector(editButton)}`, 'Edit action missing')
+      await edit('Discarded draft')
+      await key(editor, 'Escape')
+      await wait(win, `!${selector(editor)}`, 'Cancel did not close the editor')
+      await edit('Edited prompt\n')
+      await key(editor, 'Enter')
+      await wait(win, `!${selector(editor)} && document.body.innerText.includes('Edited prompt')`, 'Inline edit was not applied')
+      if (edits.length !== 1 || edits[0] !== 'Edited prompt') throw new Error('Unexpected inline edit payload')
+      await win.webContents.executeJavaScript(`(() => { const input = ${selector(composer)}; input.focus(); input.setSelectionRange(0, 0) })()`)
+      await key(composer, 'ArrowUp')
+      await wait(win, `${selector(composer)}.value === 'Edited prompt\\n'`, 'Composer did not recall raw inline edit')
+      await win.webContents.executeJavaScript(`${selector(composer)}.setSelectionRange(0, 0)`)
+      await key(composer, 'ArrowUp')
+      if (await win.webContents.executeJavaScript(`${selector(composer)}.value`) !== 'Edited prompt\n') throw new Error('Cancelled edit leaked into the history')
+      await win.webContents.executeJavaScript(`(() => { const input = ${selector(composer)}; input.setSelectionRange(input.value.length, input.value.length) })()`)
+      await key(composer, 'ArrowDown')
+      await wait(win, `${selector(composer)}.value === ''`, 'Composer did not return to the original draft in one step')
+      console.log('PASS inline edits share the composer history once, preserving raw text and ignoring cancelled drafts')
+      exit = 0; return
     }
     if (compactContextOnly) {
       const win = windows[0]
@@ -395,6 +1122,9 @@ if (!process.versions.electron) {
         ${action}
       })()`)
       const base64 = value => Buffer.from(value).toString('base64')
+      const chip = name => `document.querySelector(${JSON.stringify(`.composer-file-chip[aria-label="Preview ${name}"]`)})`
+      const preview = `document.querySelector('.composer-file-preview')`
+      const fencedSelection = ['```', 'Spreadsheet selection', '```', ''].join(String.fromCharCode(10))
       await win.webContents.executeJavaScript(`(() => {
         const input = ${input}
         input.focus()
@@ -404,31 +1134,117 @@ if (!process.versions.electron) {
         clipboardData.items.add(new File(['fixture image'], 'selection.png', { type: 'image/png' }))
         input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
       })()`)
-      await wait(win, `${input}.value === ${JSON.stringify('```\nSpreadsheet selection\n```')}`, 'Shift+Paste should prefer text when the clipboard also has an image')
+      await wait(win, `${input}.value === ${JSON.stringify(fencedSelection)}`, 'Shift+Paste should prefer text when the clipboard also has an image')
       await fill(win, 'Before replace after')
       await win.webContents.executeJavaScript(`${input}.setSelectionRange(7, 14)`)
       await importFiles('paste', [['README.md', base64('# Hello')], ['data.json', base64('{"n": 1}')]])
-      await wait(win, `${input}.value === ${JSON.stringify('Before \n```\nFile: README.md\n\n# Hello\n```\n\n```\nFile: data.json\n\n{"n": 1}\n```\n after')}`,
-        'Pasted Markdown and JSON did not replace the selection in order')
+      await wait(win, `(() => {
+        const input = ${input};
+        const [markdown, data] = document.querySelectorAll('.composer-file-chip');
+        return markdown?.querySelector('.lucide-notebook-text') && data?.querySelector('.lucide-braces') &&
+          input.value === 'Before ' + markdown.textContent + data.textContent + ' after' &&
+          input.selectionStart === input.value.indexOf(' after');
+      })()`, 'Pasted Markdown and JSON did not become inline chips at the selection')
+      await wait(win, `(() => Array.from(document.querySelectorAll('.composer-file-chip')).every(chip => {
+        const icon = chip.querySelector('svg').getBoundingClientRect();
+        const name = chip.querySelector('.composer-file-name').getBoundingClientRect();
+        return name.left - icon.right >= 4;
+      }))()`, 'A file-type icon overlaps its filename or has less than 4px of clearance')
+      const pointer = await win.webContents.executeJavaScript(`(() => {
+        const rect = ${chip('README.md')}.getBoundingClientRect();
+        const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2);
+        if (!document.elementFromPoint(x, y)?.closest('.composer-file-chip')) throw new Error('Chip does not overlay the composer');
+        return { x, y };
+      })()`)
+      win.webContents.debugger.attach('1.3')
+      try {
+        await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pointer })
+        await wait(win, `${preview}?.querySelector('pre').textContent === '# Hello'`, 'Mouse hover did not reveal extracted Markdown')
+        await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 })
+        await wait(win, `!${preview}`, 'Moving away did not dismiss the hover preview')
+      } finally {
+        win.webContents.debugger.detach()
+      }
+      await win.webContents.executeJavaScript(`${chip('data.json')}.focus(); void 0`)
+      await wait(win, `${preview}?.querySelector('pre').textContent === '{"n": 1}'`, 'Keyboard focus did not reveal JSON')
+      await win.webContents.executeJavaScript(`${chip('data.json')}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); void 0;`)
+      await wait(win, `document.activeElement === ${preview}`, 'Keyboard activation did not focus the scrollable preview')
+      await win.webContents.executeJavaScript(`${preview}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); void 0;`)
+      await wait(win, `!${preview} && document.activeElement === ${chip('data.json')}`, 'Escape did not dismiss the preview and restore focus')
+      await win.webContents.executeJavaScript(`${input}.focus(); void 0;`)
       await importFiles('drop', [['report.docx', docx], ['sales.xlsx', xlsx], ['paper.pdf', pdf]])
-      await wait(win, `['Text from Word','Sheet: Revenue','Item\\t12','Sheet: Notes','Second sheet','Text from PDF'].every(text => ${input}.value.includes(text))`,
-        'Binary files dropped into the composer did not all extract')
-      if (await win.webContents.executeJavaScript(`${input}.value.includes('5+7')`)) throw new Error('XLSX formula leaked instead of its saved value')
+      await wait(win, `${chip('report.docx')} && ${chip('sales.xlsx')}?.querySelector('.lucide-file-spreadsheet') && ${chip('paper.pdf')}`,
+        'Binary files dropped into the composer did not all become chips')
+      await win.webContents.executeJavaScript(`${chip('sales.xlsx')}.focus(); void 0`)
+      await wait(win, `(() => {
+        const text = ${preview}?.querySelector('pre')?.textContent;
+        return text && ['Sheet: Revenue','Item\\t12','Sheet: Notes','Second sheet'].every(part => text.includes(part)) && !text.includes('5+7');
+      })()`, 'Spreadsheet preview did not use saved cell values')
+      await win.webContents.executeJavaScript(`${input}.focus(); ${input}.setSelectionRange(${input}.value.length, ${input}.value.length); void 0`)
       await importFiles('picker', [['notes.txt', base64('Text from picker')]])
-      await wait(win, `${input}.value.includes('Text from picker')`, 'Picker did not use the document engine')
+      await wait(win, `!!${chip('notes.txt')}`, 'Picker did not use the document engine')
       await importFiles('paste', [['not-a-text-layer.pdf', emptyPdf], ['large.xlsx', largeWorksheet], ['old.doc', base64('Invalid')]])
       await wait(win, `['Scanned PDFs need OCR', 'Worksheet is too large', 'Save as .docx or .xlsx'].every(text => document.body.innerText.includes(text))`, 'Missing per-file errors')
       for (const dark of [false, true]) {
         const color = await win.webContents.executeJavaScript(`(async () => {
           localStorage.setItem('chat:customThemeEnabled', 'true');
-          localStorage.setItem('chat:customTheme', JSON.stringify({ colors: { toolJobsPrimaryText: { light: '#123456', dark: '#e1e2e3' } } }));
+          localStorage.setItem('chat:customTheme', JSON.stringify({ colors: {
+            toolJobsPrimaryText: { light: '#123456', dark: '#e1e2e3' },
+            chatInputAreaBorder: { light: '#d6006e', dark: '#00bd62' },
+          } }));
           document.documentElement.classList.toggle('dark', ${dark});
           window.dispatchEvent(new Event('chatCustomThemeChange'));
           await new Promise(resolve => setTimeout(resolve, 100));
           return getComputedStyle([...document.querySelectorAll('[role=status]')].find(el => el.innerText.includes('Scanned PDFs need OCR'))).color;
         })()`)
         if (color !== (dark ? 'rgb(225, 226, 227)' : 'rgb(18, 52, 86)')) throw new Error(`Wrong import notice color: ${color}`)
+        for (const custom of [false, true]) {
+          const contrast = await win.webContents.executeJavaScript(`(async () => {
+            localStorage.setItem('chat:customThemeEnabled', '${custom}');
+            window.dispatchEvent(new Event('chatCustomThemeChange'));
+            const chip = ${chip('README.md')};
+            ${input}.focus();
+            await new Promise(resolve => setTimeout(resolve, 200));
+            const pill = chip.querySelector('.composer-file-pill');
+            const idleFill = getComputedStyle(pill).backgroundColor;
+            chip.focus();
+            await new Promise(resolve => setTimeout(resolve, 260));
+            const preview = ${preview};
+            const canvas = document.createElement('canvas').getContext('2d');
+            const backdrop = '${dark ? '#0c0a09' : '#f5f5f4'}';
+            const luminance = (...colors) => {
+              for (const fill of [backdrop, ...colors]) { canvas.fillStyle = fill; canvas.fillRect(0, 0, 1, 1); }
+              const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+              return .2126 * r + .7152 * g + .0722 * b + .05;
+            };
+            const ratio = (el, ...backgrounds) => {
+              const style = getComputedStyle(el);
+              const bg = luminance(...backgrounds, style.backgroundColor);
+              const fg = luminance(...backgrounds, style.backgroundColor, style.color);
+              return Math.max(bg, fg) / Math.min(bg, fg);
+            };
+            const fill = (color) => {
+              canvas.clearRect(0, 0, 1, 1);
+              canvas.fillStyle = color;
+              canvas.fillRect(0, 0, 1, 1);
+              return [...canvas.getImageData(0, 0, 1, 1).data];
+            };
+            return { chip: ratio(pill), idleFill: fill(idleFill), activeFill: fill(getComputedStyle(pill).backgroundColor), preview: ratio(preview), text: ratio(preview.querySelector('pre'), getComputedStyle(preview).backgroundColor), previewColor: getComputedStyle(preview).color };
+          })()`)
+          if ([contrast.chip, contrast.preview, contrast.text].some(ratio => ratio < 4.5) || (custom && contrast.previewColor !== color)) {
+            throw new Error(`Chip/preview theme contrast failed (dark=${dark}, custom=${custom}): ${JSON.stringify(contrast)}`)
+          }
+          if (custom) {
+            for (const [r, g, b, a] of [contrast.idleFill, contrast.activeFill]) {
+              const followsAccent = dark ? g > r && g > b : r > g && r > b && b > g;
+              if (!followsAccent || a !== 255 || Math.max(r, g, b) - Math.min(r, g, b) > 75) {
+                throw new Error(`Chip fill did not use a soft, opaque custom accent (dark=${dark}): ${[r, g, b, a]}`)
+              }
+            }
+          }
+        }
       }
+      await win.webContents.executeJavaScript(`${input}.focus(); void 0;`)
       const cancelImport = `[...document.querySelectorAll('button')].find(el => el.textContent === 'Cancel import')`
       await win.webContents.executeJavaScript(`
         window.originalArrayBuffer = Blob.prototype.arrayBuffer;
@@ -457,12 +1273,30 @@ if (!process.versions.electron) {
       await win.webContents.executeJavaScript(`${input}.focus(); ${input}.setSelectionRange(0,0)`)
       await win.webContents.insertText('New draft text ')
       await win.webContents.executeJavaScript(`window.finishPendingRead(); Blob.prototype.arrayBuffer = window.originalArrayBuffer; void 0;`)
-      await wait(win, `${input}.value.startsWith('New draft text Before ') && ${input}.value.endsWith('late text\\n\x60\x60\x60')`, 'Late conversion overwrote new draft text or reused the old caret')
+      await wait(win, `${input}.value.startsWith('New draft text Before ') && ${input}.value.endsWith(${chip('delayed.txt')}?.textContent ?? 'missing-chip')`, 'Late conversion overwrote new draft text or reused the old caret')
+      await win.webContents.executeJavaScript(`${input}.setSelectionRange(${input}.value.length, ${input}.value.length); void 0;`)
+      await win.webContents.debugger.attach('1.3')
+      try {
+        for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+      } finally {
+        win.webContents.debugger.detach();
+      }
+      await wait(win, `!${chip('delayed.txt')} && !${input}.value.includes('delayed.txt')`, 'Backspace did not delete the whole chip')
+      win.setContentSize(390, 844)
+      await wait(win, `document.querySelector('[data-composer-layout]')?.dataset.composerLayout === 'compact'`, 'Composer did not enter compact layout')
+      await win.webContents.executeJavaScript(`${chip('paper.pdf')}.focus(); void 0;`)
+      await wait(win, `${preview}?.querySelector('pre')?.textContent.includes('Text from PDF')`, 'PDF preview did not open in compact layout')
+      await wait(win, `(() => {
+        const panel = ${preview};
+        const rect = panel?.getBoundingClientRect();
+        return rect && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+      })()`, 'The preview did not fit inside the narrow viewport')
+      win.setContentSize(1280, 900)
       await click(win, 'button[title="Send message"]')
       await wait(win, `document.body.innerText.includes('Permission requested')`, 'Imported text was not submitted by the normal Send path')
-      if (!run.content.includes('Text from Word') || !run.content.includes('Text from PDF') || !run.content.includes('Text from picker')) throw new Error('Converted text missing from request content')
+      if (!['# Hello', '{"n": 1}', 'Text from Word', 'Text from PDF', 'Text from picker'].every(text => run.content.includes(text)) || run.content.includes('late text')) throw new Error('Request did not include exactly the retained file contents')
       if (unexpected.size) throw new Error('Unexpected fixture requests: ' + [...unexpected].join('; '))
-      console.log('PASS document paste, binary drop, picker, errors, theme colors, cancellation, and model-facing send content')
+      console.log('PASS document chips: paste, drop, picker, icons, hover/keyboard previews, compact layout, theme contrast, cancellation, and model-facing content')
       exit = 0
       return
     }

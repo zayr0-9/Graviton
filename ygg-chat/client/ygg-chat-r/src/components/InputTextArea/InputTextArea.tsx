@@ -14,16 +14,20 @@ import {
   selectMentionableFiles,
   type MentionableFileOption,
 } from '../../features/ideContext/ideContextSelectors'
+import { useFencedPaste } from '../../hooks/useFencedPaste'
 import { useIdeContext } from '../../hooks/useIdeContext'
 import { type DirectoryFileEntry, useDirectoryFileSearch, useDirectoryFiles } from '../../hooks/useQueries'
 import type { RootState } from '../../store/store'
 import { getThemeModeColor, useCustomChatTheme, useHtmlDarkMode } from '../ThemeManager/themeConfig'
+import { modulateColor } from '../ThemeManager/colorModulation'
 import { readLocalMentionFile } from '../../utils/readLocalMentionFile'
 import { rankFileMatches } from '../../../shared/fileMatchRanking'
 import { CHAT_NORMAL_TEXT_SIZE_CLASS, getChatFontSizeOffsetStyle } from '../ChatMessage/chatMessageShared'
 import { getPastedImageFiles } from '../../helpers/clipboardImages'
 import { getTransferredFiles, isImageFile } from '../../features/fileInsertion/fileInsertion'
 import { useFileInsertion, type InputFileInsertionHandle } from '../../features/fileInsertion/useFileInsertion'
+import { applyComposerFileDraftChange, copyComposerFileDraftRange, editComposerFileDraft, insertComposerFileDraft, projectComposerFileDraft } from '../../features/fileInsertion/composerFileDraft'
+import { ComposerFileChips } from './ComposerFileChips'
 
 type textAreaState = 'default' | 'error' | 'disabled'
 // Accept any Tailwind width/max-width class combination (e.g. "w-full max-w-3xl").
@@ -208,6 +212,16 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
   const id = useId()
   const errorId = `${id}-error`
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileDraft = useMemo(() => enableFileInsertion ? projectComposerFileDraft(value) : { value, files: [] }, [enableFileInsertion, value])
+  const displayValue = fileDraft.value
+  const editCursor = useRef<{ value: string; cursor: number } | null>(null)
+  React.useLayoutEffect(() => {
+    const edit = editCursor.current
+    editCursor.current = null
+    if (edit?.value === value && document.activeElement === textareaRef.current) {
+      textareaRef.current?.setSelectionRange(edit.cursor, edit.cursor)
+    }
+  })
   const listRef = useRef<HTMLDivElement>(null)
   const [dragOver, setDragOver] = useState(false)
   const [showFileList, setShowFileList] = useState(false)
@@ -309,8 +323,13 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
 
   const applyInputChange = (newValue: string, cursorPos: number) => {
     if (state === 'disabled') return
-    onChange?.(newValue)
+    const next = applyComposerFileDraftChange(fileDraft, newValue, cursorPos)
+    if (fileDraft.files.length && projectComposerFileDraft(next.value).value !== newValue) editCursor.current = next
+    onChange?.(next.value)
+    updateAutocomplete(fileDraft.files.length ? projectComposerFileDraft(next.value).value : newValue, next.cursor)
+  }
 
+  const updateAutocomplete = (newValue: string, cursorPos: number) => {
     // Check for slash commands first (must start at position 0)
     if (slashCommands && slashCommands.length > 0) {
       const slashCmd = findActiveSlashCommand(newValue, cursorPos)
@@ -330,6 +349,8 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
       setActiveMention(null)
     }
   }
+
+  const fencedPaste = useFencedPaste(displayValue, state !== 'disabled' && onChange ? applyInputChange : undefined)
 
   const scrollToSelectedItem = (index: number) => {
     if (listRef.current) {
@@ -358,6 +379,24 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const field = e.currentTarget
+    if (fileDraft.files.length && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const start = field.selectionStart
+      const end = field.selectionEnd
+      if (start === end && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        const crossed = fileDraft.files.find(file => e.key === 'ArrowLeft'
+          ? file.start < start && start <= file.end
+          : file.start <= start && start < file.end)
+        if (crossed) {
+          e.preventDefault()
+          const cursor = e.key === 'ArrowLeft' ? crossed.start : crossed.end
+          field.setSelectionRange(cursor, cursor)
+          updateAutocomplete(displayValue, cursor)
+          return
+        }
+      }
+    }
+
     // Handle slash command list navigation
     if (showSlashList && filteredSlashCommands.length > 0) {
       switch (e.key) {
@@ -418,15 +457,35 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
       }
     }
     onKeyDown?.(e)
+    fencedPaste.onKeyDown(e)
   }
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) =>
     applyInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)
 
+  const handleChipClipboard = (event: React.ClipboardEvent<HTMLTextAreaElement>, cut: boolean) => {
+    const { selectionStart: start, selectionEnd: end, readOnly } = event.currentTarget
+    if (start === end || !fileDraft.files.some(file => file.start < end && start < file.end)) return
+    event.preventDefault()
+    event.clipboardData.setData('text/plain', copyComposerFileDraftRange(fileDraft, start, end))
+    if (cut && !readOnly && onChange) {
+      const next = editComposerFileDraft(fileDraft, start, end, '')
+      editCursor.current = next
+      onChange(next.value)
+      updateAutocomplete(projectComposerFileDraft(next.value).value, next.cursor)
+    }
+  }
+
   const fileInsertion = useFileInsertion({
     inputRef: textareaRef,
     value,
-    onChange: onChange ? applyInputChange : undefined,
+    displayValue,
+    insert: (_display, text, start, end) => insertComposerFileDraft(fileDraft, text, start, end),
+    onChange: onChange ? next => {
+      onChange(next)
+      setActiveMention(null)
+      setActiveSlashCommand(null)
+    } : undefined,
     enabled: enableFileInsertion && state !== 'disabled',
     scope: fileInsertionScope,
   })
@@ -437,25 +496,25 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
   }, [fileInsertionPending, onFileInsertionPendingChange])
   React.useLayoutEffect(() => () => onFileInsertionPendingChange?.(false), [onFileInsertionPendingChange])
 
-  const handleDragEnter = (e: React.DragEvent<HTMLTextAreaElement>) => {
+  const handleDragEnter = (e: React.DragEvent<HTMLElement>) => {
     e.preventDefault()
     e.stopPropagation()
     if (state !== 'disabled') setDragOver(true)
   }
 
-  const handleDragOver = (e: React.DragEvent<HTMLTextAreaElement>) => {
+  const handleDragOver = (e: React.DragEvent<HTMLElement>) => {
     e.preventDefault()
     e.stopPropagation()
     if (state !== 'disabled') setDragOver(true)
   }
 
-  const handleDragLeave = (e: React.DragEvent<HTMLTextAreaElement>) => {
+  const handleDragLeave = (e: React.DragEvent<HTMLElement>) => {
     e.preventDefault()
     e.stopPropagation()
     setDragOver(false)
   }
 
-  const handleDrop = (e: React.DragEvent<HTMLTextAreaElement>) => {
+  const handleDrop = (e: React.DragEvent<HTMLElement>) => {
     e.preventDefault()
     e.stopPropagation()
     setDragOver(false)
@@ -470,12 +529,24 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     onPaste?.(e)
+    fencedPaste.onPaste(e)
     if (e.defaultPrevented || state === 'disabled') return
     const files = enableFileInsertion ? getTransferredFiles(e.clipboardData) : []
     const images = enableImageAttachments ? getPastedImageFiles(e.clipboardData) : []
     const handled = insertFiles(files.filter(file => !isImageFile(file)))
     if (handled || images.length) e.preventDefault()
     if (images.length) void dispatch(prepareImageFiles(images, imageDraftTarget))
+    if (!e.defaultPrevented && enableFileInsertion) {
+      const pasted = projectComposerFileDraft(e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'))
+      if (pasted.files.length && onChange) {
+        e.preventDefault()
+        const next = editComposerFileDraft(fileDraft, e.currentTarget.selectionStart, e.currentTarget.selectionEnd, pasted)
+        editCursor.current = next
+        onChange(next.value)
+        setActiveMention(null)
+        setActiveSlashCommand(null)
+      }
+    }
   }
 
   const handleFileSelection = (file: MentionableFileOption) => {
@@ -488,15 +559,12 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
     const mentionToken = shouldUseLocalFileFallback ? file.path : file.relativePath || file.name
 
     try {
-      const currentValue = textareaRef.current?.value ?? value
-      const before = currentValue.slice(0, mention.start)
-      const after = currentValue.slice(mention.start + 1 + mention.term.length)
-      const newValue = `${before}@${mentionToken} ${after}`
-      onChange?.(newValue)
+      const next = editComposerFileDraft(fileDraft, mention.start, mention.start + 1 + mention.term.length, `@${mentionToken} `)
+      onChange?.(next.value)
 
       setTimeout(() => {
         if (textareaRef.current) {
-          const cursorPos = before.length + mentionToken.length + 2 // include @ and trailing space
+          const cursorPos = next.cursor
           textareaRef.current.focus()
           textareaRef.current.setSelectionRange(cursorPos, cursorPos)
         }
@@ -547,14 +615,16 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
     const commandResult = onSlashCommandSelect?.(command)
     if (commandResult && commandResult.handled) {
       if (commandResult.clearInput) {
-        const after = value.slice(activeSlashCommand.start + 1 + activeSlashCommand.term.length)
-        const clearedValue = after.trimStart()
-        onChange?.(clearedValue)
+        const after = displayValue.slice(activeSlashCommand.start + 1 + activeSlashCommand.term.length)
+        // Trim normal whitespace, not the invisible leading edge of a filename chip.
+        const trimmed = after.trimStart()
+        const next = editComposerFileDraft(fileDraft, 0, displayValue.length - trimmed.length, '')
+        onChange?.(next.value)
 
         setTimeout(() => {
           if (textareaRef.current) {
             textareaRef.current.focus()
-            const cursorPos = Math.max(clearedValue.length, 0)
+            const cursorPos = trimmed.length
             textareaRef.current.setSelectionRange(cursorPos, cursorPos)
           }
         }, 0)
@@ -568,9 +638,9 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
     if (textareaRef.current) {
       // Replace the partial command with the selected one
       // The command already includes the `/` prefix, so just add a trailing space
-      const after = value.slice(activeSlashCommand.start + 1 + activeSlashCommand.term.length)
-      const newValue = `${command} ${after.trimStart()}`
-      onChange?.(newValue)
+      const after = displayValue.slice(activeSlashCommand.start + 1 + activeSlashCommand.term.length).trimStart()
+      const next = editComposerFileDraft(fileDraft, 0, displayValue.length - after.length, `${command} `)
+      onChange?.(next.value)
 
       setTimeout(() => {
         if (textareaRef.current) {
@@ -629,7 +699,7 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
   // Adjust height when value changes (debounced)
   useEffect(() => {
     debouncedAdjustHeight()
-  }, [value, minRows, maxRows])
+  }, [displayValue, minRows, maxRows])
 
   // Filter slash commands when active command changes
   useEffect(() => {
@@ -763,6 +833,22 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
   const slashMenuStyle = customThemeEnabled
     ? getActionPopoverThemeStyle(customTheme, isDarkMode)
     : undefined
+
+  const fileChipThemeStyle = useMemo(() => {
+    if (!customThemeEnabled || !fileDraft.files.length) return undefined
+    const accent = getThemeModeColor(customTheme.colors.chatInputAreaBorder, isDarkMode)
+    const surface = isDarkMode ? '#1c1917' : '#ffffff'
+    const tint = (amount: number) => modulateColor(accent, {
+      saturate: 0.55,
+      lighten: 12,
+      mix: { color: surface, amount },
+    })
+    return {
+      ...getActionPopoverThemeStyle(customTheme, isDarkMode),
+      '--composer-file-fill': tint(0.82),
+      '--composer-file-highlight': tint(0.70),
+    } as React.CSSProperties
+  }, [customThemeEnabled, customTheme, isDarkMode, fileDraft.files.length])
 
   const ideContextPillStyle = customThemeEnabled
     ? {
@@ -1037,16 +1123,21 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
           ref={textareaRef}
           id={id}
           placeholder={placeholder}
-          value={value}
+          value={displayValue}
           rows={minRows}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
-          onBlur={onBlur}
+          onBlur={() => {
+            fencedPaste.onBlur()
+            onBlur?.()
+          }}
           onDragEnter={handleDragEnter}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           onPaste={handlePaste}
+          onCopy={event => handleChipClipboard(event, false)}
+          onCut={event => handleChipClipboard(event, true)}
           disabled={state === 'disabled'}
           // maxLength={maxLength}
           className={`${stateStyles[state]} thin-scrollbar resize-none ${dragOver ? 'border-blue-500 ring-2 ring-blue-500' : ''} ${className}`}
@@ -1056,6 +1147,12 @@ export const InputTextArea: React.FC<TextAreaProps> = ({
           autoFocus={autoFocus}
           {...rest}
         />
+
+        {fileDraft.files.length > 0 && (
+          <div onDragEnter={handleDragEnter} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+            <ComposerFileChips key={fileInsertionScope} draft={fileDraft} inputRef={textareaRef} themeStyle={fileChipThemeStyle} />
+          </div>
+        )}
 
         {/* Character count indicator */}
         {showCharCount && (

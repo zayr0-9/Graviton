@@ -22,6 +22,8 @@ import { registerCrudRoutes } from './routes/crudRoutes.js'
 import { registerProviderAuthRoutes } from './routes/providerAuthRoutes.js'
 import { registerLegacyMobileRedirect } from './routes/legacyMobileRedirect.js'
 import { registerHostRuntimeRoutes } from '../routes/hostRuntimeRoutes.js'
+import { registerProviderModelRoutes } from '../routes/providerModelRoutes.js'
+import { createProviderModelRegistry, type ProviderModelRegistry } from '../providerModelRegistry.js'
 import { registerCustomToolsRoutes } from './routes/customToolsRoutes.js'
 import { registerCustomToolRpcRoutes } from './routes/customToolRpcRoutes.js'
 import { registerEphemeralGenerateRoutes } from './routes/ephemeralGenerateRoutes.js'
@@ -68,6 +70,7 @@ interface HeadlessServerRouteDeps {
    * keeps legacy behavior for tests that register routes directly.
    */
   orchestrator?: OrchestratorLike
+  providerModels?: ProviderModelRegistry
 }
 
 type InferenceToolDefinition = {
@@ -379,9 +382,11 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
   if (resumableRuns) reaperStops.add(runSessions.startReaper())
 
   registerCrudRoutes(app, deps)
-  registerProviderAuthRoutes(app, { tokenStore })
+  const providerModels = deps.providerModels ?? createProviderModelRegistry()
+  registerProviderAuthRoutes(app, { tokenStore, providerModels })
   registerLegacyMobileRedirect(app)
   registerHostRuntimeRoutes(app)
+  registerProviderModelRoutes(app, providerModels)
   registerCustomToolsRoutes(app)
   registerCustomToolRpcRoutes(app)
   registerHostAppBridgeRoutes(app)

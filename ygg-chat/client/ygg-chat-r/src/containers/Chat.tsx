@@ -5,6 +5,7 @@ import { ConversationOpeningOverlay } from '../components/ChatPane/ConversationO
 import { useModelSwitchConfirmation } from '../hooks/useModelSwitchConfirmation'
 import { ModelSwitchDialog } from '../components/ModelSelectControl/ModelSwitchDialog'
 import { isClaudeProvider, isClaudeTranscriptMessage } from '../../../../shared/claudeProvider'
+import { allowsMaxReasoning } from '../../../../shared/reasoningLevel'
 import { isCleanStartBranchEdit, isProviderHandoffEdit, resolveComposerModelSelection, resolveComposerClaudeLock, resolveSummaryContinuation } from '../features/chats/branchModelSelection'
 import { resolveBranchFastMode } from '../features/chats/branchFastMode'
 import { resolveComposerFullAccess, resolveRunFullAccess, restrictedAccess, type FullAccessSubmission } from '../features/chats/branchFullAccess'
@@ -23,7 +24,8 @@ import 'boxicons/css/boxicons.min.css'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Lock, LockOpen, Settings } from 'lucide-react'
 import { getCompactComposerThemeStyle } from '../components/ChatPane/compactComposerPresentation'
-import { useCompactComposer } from '../components/ChatPane/QuietComposerLayout'
+import { useCompactComposer, usePermissionPane } from '../components/ChatPane/QuietComposerLayout'
+import { RunToolPermission, useRunToolPermission } from '../components/ToolPermissionDialog/RunToolPermission'
 import { CompactComposerMenu, type ComposerMenuPage } from '../components/ChatPane/CompactComposerMenu'
 import { ComposerControlSlot } from '../components/ChatPane/ComposerControlSlot'
 import '../components/ChatPane/quietComposer.css'
@@ -61,7 +63,6 @@ import {
   BackgroundTasksIndicator,
   StreamingThinkingIndicator,
   ToolJobsModal,
-  ToolPermissionDialog,
 } from '../components'
 import { ChatErrorBubble } from '../components/ChatErrorBubble/ChatErrorBubble'
 import { ActionPopoverButton, ActionPopoverDisclosure, ActionPopoverSwitch } from '../components/ActionPopover/ActionPopoverControls'
@@ -124,9 +125,6 @@ import {
   initializeUserAndConversation,
   Message,
   respondToPlanClarification,
-  respondToOperationModeUpgrade,
-  respondToToolPermission,
-  respondToToolPermissionAndEnableAll,
   restoreStreamFileEdits,
   resumeInFlightStreams,
   selectCcCwd,
@@ -249,6 +247,7 @@ import {
   resolveProviderContextLength,
 } from '../helpers/providerSettingsStorage'
 import { readChatDisplayName } from '../helpers/chatDisplayName'
+import { useExpandedChatPadding } from '../helpers/chatExpandedPaddingSettingsStorage'
 import { handleChatToggleShortcut, loadModelShortcutSlots } from '../helpers/chatKeyboardShortcuts'
 import { useCommandBlocker, useCommands } from '../keyboard/KeyboardProvider'
 import {
@@ -1284,16 +1283,8 @@ function Chat() {
     summaryMessageId: compactionSummaryMessageId,
   }, compactionView)
   const canStopCompaction = isCurrentBranchCompacting
-  const toolCallPermissionRequest = useAppSelector(state =>
-    streamState.id
-      ? (state.chat.transcriptRevisionRequestsByStream?.[streamState.id] ?? state.chat.toolPermissionRequestsByStream[streamState.id] ?? null)
-      : null
-  )
-  const operationModeUpgradeRequest = useAppSelector(state =>
-    streamState.id
-      ? (state.chat.operationModeUpgradeRequestsByStream[streamState.id] ?? null)
-      : null
-  )
+  usePermissionPane(streamState.id)
+  const permissionDecision = useRunToolPermission(streamState.id)
   const planClarificationRequest = useAppSelector(state =>
     streamState.id
       ? (state.chat.planClarificationRequestsByStream[streamState.id] ?? null)
@@ -2918,7 +2909,7 @@ function Chat() {
     }
   })
 
-  // Width of the scroll container, used to estimate how many lines a text block wraps to.
+  // Use the transcript's content width (excluding scrollable gutters) to estimate text wrapping.
   // Only meaningful changes are published so the estimate callback does not churn per frame
   // during a window resize.
   const [messagesContainerWidth, setMessagesContainerWidth] = useState(0)
@@ -2927,11 +2918,13 @@ function Chat() {
     if (!el || typeof ResizeObserver === 'undefined') return
 
     const apply = () => {
-      const next = el.clientWidth
+      const { paddingLeft, paddingRight } = window.getComputedStyle(el)
+      const next = el.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
       setMessagesContainerWidth(prev => (Math.abs(prev - next) >= 8 ? next : prev))
     }
 
     apply()
+    // Observe the content box so changing the padding is detected even when the scrollport stays the same size.
     const observer = new ResizeObserver(apply)
     observer.observe(el)
     return () => observer.disconnect()
@@ -3301,6 +3294,7 @@ function Chat() {
   const selectModelMutation = useSelectModel()
   const selectedModel = useSelectedModel(providers.currentProvider, branchModelSelection?.model)
   const models = modelsData?.models || []
+  const allowMaxReasoning = allowsMaxReasoning(providers.currentProvider, selectedModel?.id)
   // A model without thinking never receives it, but the branch keeps its level for the next model that has it.
   const think = Boolean(selectedModel?.thinking) && branchReasoningLevel !== 'off'
   const reasoningConfig = useMemo<ReasoningConfig>(() => ({
@@ -3466,6 +3460,11 @@ function Chat() {
       return stored === null ? defaultValue : stored === 'true'
     } catch { return defaultValue }
   })
+  const expandedChatPadding = useExpandedChatPadding()
+  // Keep the extra gutters inside the scrollport and leave at least 640px for the transcript when there's room.
+  const transcriptPaddingInline = !heimdallVisible && !parallelPane
+    ? `clamp(0px, calc((100% - 640px) / 2), ${expandedChatPadding}px)`
+    : undefined
   // Heimdall's search/transfer and parallel panes need canonical sibling bodies.
   const branchOnly = supportsBranchSnapshots && !heimdallVisible && !parallelPane
   // Persisted snapshots only enter Redux through the generation-gated coordinator.
@@ -5431,7 +5430,6 @@ function Chat() {
 
       const streamId = generateStreamId('branch')
       setPendingViewStream({ streamId, conversationId: currentConversationId!, selectionRevision: selection.fallbackRevision })
-      recordSentMessage(newContent)
 
       dispatch(
         editMessageWithBranching({
@@ -5577,7 +5575,6 @@ function Chat() {
 
       const streamId = generateStreamId('primary')
       setPendingViewStream({ streamId, conversationId: currentConversationId!, selectionRevision: selection.fallbackRevision })
-      recordSentMessage(newContent)
 
       dispatch(
         sendMessage({
@@ -6328,7 +6325,7 @@ function Chat() {
         }}
       >
         <div
-          className={`relative mx-4 flex flex-col thin-scrollbar rounded-lg bg-transparent dark:bg-transparent flex-1 min-h-0 min-w-0 overflow-hidden transition-[padding-bottom] duration-200 ${!heimdallVisible ? 'px-0 sm:px-0 ' : ''}`}
+          className='relative mx-4 flex flex-col thin-scrollbar rounded-lg bg-transparent dark:bg-transparent flex-1 min-h-0 min-w-0 overflow-hidden transition-[padding-bottom] duration-200'
           style={{ paddingBottom: `0px`, backgroundColor: chatSurfaceBackgroundColor }}
         >
           <ConversationOpeningOverlay visible={isBrowserClient && selection.status === 'pending'} />
@@ -6343,7 +6340,7 @@ function Chat() {
                 title={currentConversation?.title ?? ''}
                 compact={compactComposer}
                 headerAgents={compactComposer && isMobile}
-                modelName={selectedModel?.name || 'Model'}
+                modelName={selectedModel?.displayName || selectedModel?.name || 'Model'}
                 onOpenModel={() => setComposerMenuPages(['controls'])}
                 backgroundColor={conversationToolbarBackgroundColor}
                 treeVisible={heimdallVisible}
@@ -6377,6 +6374,7 @@ function Chat() {
               ['overflowAnchor' as any]: 'none',
               willChange: 'scroll-position',
               backgroundColor: chatSurfaceBackgroundColor,
+              paddingInline: transcriptPaddingInline,
             }}
           >
             <React.Profiler id='chat-virtual-list' onRender={handleVirtualListProfilerRender}>
@@ -6919,34 +6917,7 @@ function Chat() {
                 </>
               )}
             >
-              {operationModeUpgradeRequest && (
-                <ToolPermissionDialog
-                  toolCall={operationModeUpgradeRequest.toolCall}
-                  variant='operation-mode-upgrade'
-                  onGrant={() =>
-                    dispatch(respondToOperationModeUpgrade({ approved: true, streamId: operationModeUpgradeRequest.streamId }))
-                  }
-                  onDeny={() =>
-                    dispatch(respondToOperationModeUpgrade({ approved: false, streamId: operationModeUpgradeRequest.streamId }))
-                  }
-                />
-              )}
-              {!operationModeUpgradeRequest && toolCallPermissionRequest && (
-                <ToolPermissionDialog
-                  toolCall={toolCallPermissionRequest.toolCall}
-                  transcriptRevision={toolCallPermissionRequest.transcriptRevision}
-                  onGrant={() =>
-                    dispatch(respondToToolPermission({ allowed: true, streamId: toolCallPermissionRequest.streamId, toolCallId: toolCallPermissionRequest.toolCallId }))
-                  }
-                  onDeny={() =>
-                    dispatch(respondToToolPermission({ allowed: false, streamId: toolCallPermissionRequest.streamId, toolCallId: toolCallPermissionRequest.toolCallId }))
-                  }
-                  onAllowAll={() => dispatch(respondToToolPermissionAndEnableAll(toolCallPermissionRequest.streamId))}
-                  onAllowAuto={isClaudeSession ? () =>
-                    dispatch(respondToToolPermission({ allowed: true, auto: true, streamId: toolCallPermissionRequest.streamId }))
-                    : undefined}
-                />
-              )}
+              {permissionDecision && <RunToolPermission decision={permissionDecision} claudeFallback={isClaudeSession} updateComposer />}
               {planClarificationRequest && (
                 <PlanClarificationPanel
                   request={planClarificationRequest}
@@ -6960,7 +6931,7 @@ function Chat() {
               <ComposerControlSlot compact={compactComposer} target={compactActivityTarget}>
               {showComposerSummaryPanels && (
                 <div
-                  className={`mx-2 ${toolCallPermissionRequest || operationModeUpgradeRequest ? 'mt-1' : 'mt-2'} mb-1 ${
+                  className={`mx-2 ${permissionDecision ? 'mt-1' : 'mt-2'} mb-1 ${
                     showComposerSummaryPanelsAsRow ? 'flex gap-2' : 'block'
                   }`}
                 >
@@ -7730,6 +7701,7 @@ function Chat() {
                     supported={Boolean(selectedModel?.thinking)}
                     level={think || isClaudeSession ? reasoningConfig.effort : 'off'}
                     allowOff={!isClaudeSession}
+                    allowMax={allowMaxReasoning}
                     onLevelChange={level => dispatch(chatSliceActions.branchReasoningSelected(level))}
                   />
                   </ComposerControlSlot>

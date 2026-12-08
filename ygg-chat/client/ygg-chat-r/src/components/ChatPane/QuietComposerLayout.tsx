@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useLayoutEffect, useMemo, useState } from 'react'
+import React, { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 
 /** Ephemeral presentation targets only. The App-owned agents controller never moves. */
 const AgentsHeaderContext = createContext<{
@@ -8,11 +9,42 @@ const AgentsHeaderContext = createContext<{
   setNotice: (node: HTMLElement | null) => void
 }>({ launcher: null, notice: null, setLauncher: () => {}, setNotice: () => {} })
 
+type PermissionPane = { visitKey: string; streamId: string }
+const PermissionPanes = createContext<ReadonlyMap<symbol, PermissionPane>>(new Map())
+const RegisterPermissionPane = createContext<(id: symbol, pane: PermissionPane | null) => void>(() => {})
+
+/** Each mounted composer registers the exact stream whose decisions it can show. */
+export function usePermissionPane(streamId: string | null | undefined) {
+  const register = useContext(RegisterPermissionPane)
+  const { key: visitKey } = useLocation()
+  useLayoutEffect(() => {
+    if (!streamId) return
+    const id = Symbol()
+    register(id, { visitKey, streamId })
+    return () => register(id, null)
+  }, [register, visitKey, streamId])
+}
+
+export const usePermissionPanes = () => useContext(PermissionPanes)
+
 export function AgentsHeaderProvider({ children }: { children: React.ReactNode }) {
   const [launcher, setLauncher] = useState<HTMLElement | null>(null)
   const [notice, setNotice] = useState<HTMLElement | null>(null)
   const value = useMemo(() => ({ launcher, notice, setLauncher, setNotice }), [launcher, notice])
-  return <AgentsHeaderContext.Provider value={value}>{children}</AgentsHeaderContext.Provider>
+  const [panes, setPanes] = useState<ReadonlyMap<symbol, PermissionPane>>(() => new Map())
+  const register = useCallback((id: symbol, pane: PermissionPane | null) => {
+    setPanes(previous => {
+      const next = new Map(previous)
+      if (pane) next.set(id, pane)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+  return <AgentsHeaderContext.Provider value={value}>
+    <RegisterPermissionPane.Provider value={register}>
+      <PermissionPanes.Provider value={panes}>{children}</PermissionPanes.Provider>
+    </RegisterPermissionPane.Provider>
+  </AgentsHeaderContext.Provider>
 }
 export const useAgentsHeader = () => useContext(AgentsHeaderContext)
 

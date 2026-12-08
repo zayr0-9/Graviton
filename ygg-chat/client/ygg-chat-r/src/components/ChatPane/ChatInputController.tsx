@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConversationId } from '../../../../../shared/types'
 import type { ImageDraftTarget } from '../../features/chats/chatTypes'
 import { insertFencedText, shouldComposerEnterSubmit } from '../../helpers/chatKeyboardShortcuts'
-import { getTransferredFiles, isImageFile } from '../../features/fileInsertion/fileInsertion'
 import type { InputFileInsertionHandle } from '../../features/fileInsertion/useFileInsertion'
 import { useIsTouchPrimary } from '../../hooks/useMediaQuery'
 import { InputTextArea } from '../InputTextArea/InputTextArea'
@@ -82,8 +81,6 @@ export const ChatInputController = React.memo(
       const wrapperRef = useRef<HTMLDivElement | null>(null)
       const fileInsertionRef = useRef<InputFileInsertionHandle | null>(null)
       const lastHasTextRef = useRef(initialValue.trim().length > 0)
-      const shiftPressedRef = useRef(false)
-      const markdownPastePendingRef = useRef(false)
       const historyIndexRef = useRef<number | null>(null)
       const historyDraftRef = useRef('')
       const isTouchPrimary = useIsTouchPrimary()
@@ -132,15 +129,16 @@ export const ChatInputController = React.memo(
       }, [conversationId, initialValue, onHasTextChange])
 
       const insertMarkdownText = useCallback(
-        (text: string, selectionStart = valueRef.current.length, selectionEnd = selectionStart) => {
+        (text: string) => {
           if (!text) return
-          const next = insertFencedText(valueRef.current, text, selectionStart, selectionEnd)
+          const next = insertFencedText(valueRef.current, text)
           historyIndexRef.current = null
           historyDraftRef.current = ''
           setValue(next.value)
           window.requestAnimationFrame(() => {
             focus()
-            wrapperRef.current?.querySelector('textarea')?.setSelectionRange(next.cursorPosition, next.cursorPosition)
+            const textarea = wrapperRef.current?.querySelector('textarea')
+            if (textarea) textarea.setSelectionRange(textarea.value.length, textarea.value.length)
           })
         },
         [focus, setValue]
@@ -155,29 +153,6 @@ export const ChatInputController = React.memo(
         }),
         [clear, focus, insertMarkdownText, setValue]
       )
-
-      useEffect(() => {
-        const handleKeyDown = (event: KeyboardEvent) => {
-          if (event.key === 'Shift') shiftPressedRef.current = true
-        }
-        const handleKeyUp = (event: KeyboardEvent) => {
-          if (event.key === 'Shift') shiftPressedRef.current = false
-          if (event.code === 'KeyV') markdownPastePendingRef.current = false
-        }
-        const handleBlur = () => {
-          shiftPressedRef.current = false
-          markdownPastePendingRef.current = false
-        }
-
-        window.addEventListener('keydown', handleKeyDown)
-        window.addEventListener('keyup', handleKeyUp)
-        window.addEventListener('blur', handleBlur)
-        return () => {
-          window.removeEventListener('keydown', handleKeyDown)
-          window.removeEventListener('keyup', handleKeyUp)
-          window.removeEventListener('blur', handleBlur)
-        }
-      }, [])
 
       const handleChange = useCallback(
         (nextValue: string) => {
@@ -223,43 +198,20 @@ export const ChatInputController = React.memo(
         [setValue]
       )
 
-      const handlePaste = useCallback(
-        (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-          const shouldPasteAsMarkdown = shiftPressedRef.current || markdownPastePendingRef.current
-          markdownPastePendingRef.current = false
-          if (!shouldPasteAsMarkdown || getTransferredFiles(event.clipboardData).some(file => !isImageFile(file))) return
-
-          const pastedText = event.clipboardData.getData('text/plain')
-          if (!pastedText) return
-
-          event.preventDefault()
-          const textarea = event.currentTarget
-          const selectionStart = textarea.selectionStart ?? valueRef.current.length
-          const selectionEnd = textarea.selectionEnd ?? selectionStart
-          insertMarkdownText(pastedText, selectionStart, selectionEnd)
-        },
-        [insertMarkdownText]
-      )
-
       return (
         <div ref={wrapperRef}>
           <InputTextArea
             value={value}
             onChange={handleChange}
             onKeyDown={event => {
-              if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.code === 'KeyV') {
-                // macOS can release Shift before dispatching the native paste event for Cmd+Shift+V.
-                // Remember the keyboard chord and consume it when the paste event arrives.
-                markdownPastePendingRef.current = true
-              }
               if (event.key === 'ArrowUp' && event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0) {
                 if (navigateSentMessageHistory('older')) event.preventDefault()
                 return
               }
               if (
                 event.key === 'ArrowDown' &&
-                event.currentTarget.selectionStart === valueRef.current.length &&
-                event.currentTarget.selectionEnd === valueRef.current.length
+                event.currentTarget.selectionStart === event.currentTarget.value.length &&
+                event.currentTarget.selectionEnd === event.currentTarget.value.length
               ) {
                 if (navigateSentMessageHistory('newer')) event.preventDefault()
                 return
@@ -271,7 +223,6 @@ export const ChatInputController = React.memo(
                 if (!fileInsertionRef.current?.isPending()) onSubmit()
               }
             }}
-            onPaste={handlePaste}
             onBlur={() => onBlurPersist(valueRef.current)}
             placeholder='Type your message...'
             state='default'

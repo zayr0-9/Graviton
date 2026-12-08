@@ -5,7 +5,7 @@ import { getAssetPath } from '../../utils/assetPath'
 import { contentSpringTransition, reducedMotionTransition, shellSpringTransition } from '../motion'
 import { getThemeModeColor, useCustomChatTheme, useHtmlDarkMode } from '../ThemeManager/themeConfig'
 
-import type { ReasoningLevel } from '../../../../../shared/reasoningLevel'
+import { limitReasoningEffort, type ReasoningLevel } from '../../../../../shared/reasoningLevel'
 export type { ReasoningLevel }
 
 type ReasoningLevelControlProps = {
@@ -14,6 +14,8 @@ type ReasoningLevelControlProps = {
   onLevelChange: (level: ReasoningLevel) => void
   /** False for providers whose models cannot turn thinking off (Claude). */
   allowOff?: boolean
+  /** Max is only available for supported OpenAI ChatGPT models. */
+  allowMax?: boolean
 }
 
 const LEVELS: Array<{ value: ReasoningLevel; label: string }> = [
@@ -22,6 +24,7 @@ const LEVELS: Array<{ value: ReasoningLevel; label: string }> = [
   { value: 'medium', label: 'Medium' },
   { value: 'high', label: 'High' },
   { value: 'xhigh', label: 'X-High' },
+  { value: 'max', label: 'Max' },
 ]
 
 const POPOVER_WIDTH = 96
@@ -36,11 +39,14 @@ const FIZZ_PARTICLES = Array.from({ length: 16 }, (_, index) => ({
   delay: -(index % 7) * 0.31,
 }))
 
-const ON_LEVELS = LEVELS.filter(option => option.value !== 'off')
-
-export const ReasoningLevelControl = ({ supported, level, onLevelChange, allowOff = true }: ReasoningLevelControlProps) => {
-  const levels = allowOff ? LEVELS : ON_LEVELS
-  const getLevelIndex = (value: ReasoningLevel) => Math.max(0, levels.findIndex(option => option.value === value))
+export const ReasoningLevelControl = ({ supported, level, onLevelChange, allowOff = true, allowMax = false }: ReasoningLevelControlProps) => {
+  const levels = useMemo(() => LEVELS.filter(({ value }) =>
+    (allowOff || value !== 'off') && (allowMax || value !== 'max')
+  ), [allowOff, allowMax])
+  const getLevelIndex = (value: ReasoningLevel) => {
+    const available = value === 'off' ? value : limitReasoningEffort(value, allowMax)
+    return Math.max(0, levels.findIndex(option => option.value === available))
+  }
   const getLevelLabel = (value: ReasoningLevel) => levels[getLevelIndex(value)].label
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState<{ top: number; left: number; transformOrigin: string } | null>(null)

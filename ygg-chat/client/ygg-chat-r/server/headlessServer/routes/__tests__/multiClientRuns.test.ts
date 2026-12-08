@@ -65,3 +65,27 @@ it('two independent clients join one run, queue and settle one shared decision w
   await Promise.all(readers.map(reader => reader.cancel()))
   expect(sessions.get('s')?.signal.aborted).toBe(false)
 })
+
+it('cannot deny a same-ID permission with a stale mode-upgrade answer', async () => {
+  const broker = new DecisionBroker()
+  const app = express(); app.use(express.json())
+  registerChatRoutes(app, { orchestrator: { runMessage: async () => {} }, decisionBroker: broker })
+  server = app.listen(0, '127.0.0.1'); await new Promise<void>(resolve => server!.once('listening', resolve))
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  const target = { streamId: 'run', toolCallId: 'same' }
+  const post = (kind: string, decision: string) => fetch(`${origin}/api/resume`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...target, kind, decision }),
+  })
+  const upgrade = broker.requestDecision({ ...target, kind: 'operation_mode_upgrade' })
+  expect((await post('operation_mode_upgrade', 'switch_to_execute')).status).toBe(200)
+  await expect(upgrade).resolves.toBe('switch_to_execute')
+  const permission = broker.requestDecision({ ...target, kind: 'permission' })
+  const stale = await post('operation_mode_upgrade', 'deny')
+  expect(stale.status).toBe(409)
+  expect(await stale.json()).toMatchObject({ settlement: { ...target, kind: 'operation_mode_upgrade', outcome: 'resolved' } })
+  expect(broker.hasPending(target.streamId, target.toolCallId)).toBe(true)
+  expect((await post('operation_mode_upgrade', 'switch_to_execute')).status).toBe(200)
+  expect(broker.hasPending(target.streamId, target.toolCallId)).toBe(true)
+  expect((await post('permission', 'allow_once')).status).toBe(200)
+  await expect(permission).resolves.toBe('allow_once')
+})

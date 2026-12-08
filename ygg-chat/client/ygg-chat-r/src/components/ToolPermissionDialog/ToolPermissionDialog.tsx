@@ -11,6 +11,8 @@ interface ToolPermissionDialogProps {
   /** Claude runs only: approve this call and let Claude's auto classifier handle the rest of the run. */
   onAllowAuto?: () => void
   variant?: 'permission' | 'operation-mode-upgrade'
+  compact?: boolean
+  busy?: boolean
   transcriptRevision?: import('../../../../../shared/transcriptRevision').TranscriptRevisionPreview
 }
 
@@ -22,6 +24,8 @@ export const ToolPermissionDialog: React.FC<ToolPermissionDialogProps> = ({
   onAllowAuto,
   variant = 'permission',
   transcriptRevision,
+  compact = false,
+  busy = false,
 }) => {
   const claudePlan = variant === 'operation-mode-upgrade' ? claudePlanFromToolCall(toolCall.name, toolCall.arguments) : null
   const isClaudePlanExit = variant === 'operation-mode-upgrade' && toolCall.name === 'ExitPlanMode'
@@ -58,16 +62,11 @@ export const ToolPermissionDialog: React.FC<ToolPermissionDialogProps> = ({
     : isDarkMode
       ? '#fb923c'
       : '#2563eb'
-  const badgeBgColor = customThemeEnabled
-    ? getThemeModeColor(customTheme.colors.toolPermissionDialogBadgeBg, isDarkMode)
-    : isDarkMode
-      ? '#262626'
-      : '#e5e5e5'
   const badgeTextColor = customThemeEnabled
     ? getThemeModeColor(customTheme.colors.toolPermissionDialogBadgeText, isDarkMode)
     : isDarkMode
       ? '#a3a3a3'
-      : '#737373'
+      : '#525252'
   const commandBgColor = customThemeEnabled
     ? getThemeModeColor(customTheme.colors.toolPermissionDialogCommandBg, isDarkMode)
     : isDarkMode
@@ -114,7 +113,8 @@ export const ToolPermissionDialog: React.FC<ToolPermissionDialogProps> = ({
 
   return (
     <div
-      className='mx-1 rounded-[16px] py-1 px-1.5  backdrop-blur-sm animate-in slide-in-from-bottom-2 fade-in duration-200 border'
+      className={`mx-1 min-w-0 rounded-[16px] border px-1.5 py-1 backdrop-blur-sm ${compact ? '' : 'animate-in slide-in-from-bottom-2 fade-in duration-200'}`}
+      aria-busy={busy || undefined}
       style={{
         backgroundColor: dialogBgColor,
         borderColor: dialogBorderColor,
@@ -122,15 +122,15 @@ export const ToolPermissionDialog: React.FC<ToolPermissionDialogProps> = ({
     >
       {/* Header */}
       <div className='flex items-center px-1'>
-        <div className='min-w-0 flex flex-1 mb-1 items-center gap-2'>
+        <div className='mb-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-2'>
           <h3 className='text-sm' style={{ color: titleTextColor }}>
             {transcriptRevision ? 'Apply this revision?' : variant === 'operation-mode-upgrade' ? 'Switch to Agent Mode?' : 'Permission requested'}
           </h3>
           {!transcriptRevision && <span
-            className='truncate rounded-md text-[10px] px-2 py-0.5 leading-none mt-0.5 tracking-[0.08em]'
+            className='min-w-0 truncate rounded-md px-1 py-0.5 text-xs leading-tight' title={toolCall.name}
             style={{ color: toolNameTextColor }}
           >
-            {toolCall.name.replace(/_/g, ' ').toUpperCase()}
+            {toolCall.name}
           </span>}
           {bashDescription && (
             <span
@@ -143,15 +143,7 @@ export const ToolPermissionDialog: React.FC<ToolPermissionDialogProps> = ({
           )}
         </div>
 
-        {!transcriptRevision && <div
-          className='rounded-md px-2 py-0.5 text-[10px] uppercase tracking-[0.08em]'
-          style={{
-            backgroundColor: badgeBgColor,
-            color: badgeTextColor,
-          }}
-        >
-          tool
-        </div>}
+
       </div>
 
       {transcriptRevision && (
@@ -175,9 +167,9 @@ export const ToolPermissionDialog: React.FC<ToolPermissionDialogProps> = ({
 
       {/* Terminal-style command preview */}
       <div
-        className={`relative mt-1 overflow-y-auto rounded-lg px-3 py-2 thin-scrollbar ${transcriptRevision ? 'max-h-[min(30dvh,16rem)]' : 'sm:max-h-8 md:max-h-10 lg:max-h-18 xl:max-h-28 2xl:max-h-32'}`}
-        tabIndex={transcriptRevision ? 0 : undefined}
-        aria-label={transcriptRevision ? 'Proposed changes' : undefined}
+        className={`relative mt-1 overflow-y-auto overscroll-contain rounded-lg px-3 py-2 thin-scrollbar ${compact ? 'max-h-24' : transcriptRevision ? 'max-h-[min(30dvh,16rem)]' : 'sm:max-h-8 md:max-h-10 lg:max-h-18 xl:max-h-28 2xl:max-h-32'}`}
+        tabIndex={compact || transcriptRevision ? 0 : undefined}
+        aria-label={transcriptRevision ? 'Proposed changes' : compact ? 'Tool details' : undefined}
         style={{ backgroundColor: commandBgColor }}
       >
         {/* <div
@@ -201,13 +193,14 @@ export const ToolPermissionDialog: React.FC<ToolPermissionDialogProps> = ({
       </div>
 
       {/* Actions */}
-      <div className='mt-1.5 flex items-center justify-end gap-1.5 px-1'>
+      <div className='mt-1.5 flex flex-wrap items-center justify-end gap-1.5 px-1'>
         <button
           type='button'
           onClick={onDeny}
-          className='rounded-full border px-3 py-1.5 text-[11px] font-medium leading-none opacity-80 backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:bg-current/5 hover:opacity-100 active:translate-y-0 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50 dark:focus-visible:ring-rose-400/70 dark:focus-visible:ring-offset-yBlack-900'
+          disabled={busy}
+          className='rounded-full border px-3 py-1.5 text-[11px] font-medium leading-none backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:bg-current/5 hover:opacity-100 active:translate-y-0 active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50 dark:focus-visible:ring-rose-400/70 dark:focus-visible:ring-offset-yBlack-900'
           style={{
-            backgroundColor: 'transparent',
+            backgroundColor: compact && customThemeEnabled ? denyButtonBorderColor : 'transparent',
             borderColor: denyButtonBorderColor,
             color: denyButtonTextColor,
           }}
@@ -217,7 +210,8 @@ export const ToolPermissionDialog: React.FC<ToolPermissionDialogProps> = ({
         <button
           type='button'
           onClick={onGrant}
-          className='rounded-full border px-3 py-1.5 text-[11px] font-medium leading-none backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:bg-current/5 active:translate-y-0 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50 dark:focus-visible:ring-orange-400/70 dark:focus-visible:ring-offset-yBlack-900'
+          disabled={busy}
+          className='rounded-full border px-3 py-1.5 text-[11px] font-medium leading-none backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:bg-current/5 active:translate-y-0 active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50 dark:focus-visible:ring-orange-400/70 dark:focus-visible:ring-offset-yBlack-900'
           style={{
             backgroundColor: 'transparent',
             borderColor: allowButtonBorderColor,
@@ -230,8 +224,9 @@ export const ToolPermissionDialog: React.FC<ToolPermissionDialogProps> = ({
           <button
             type='button'
             onClick={onAllowAuto}
+            disabled={busy}
             title="Allow this call, then let Claude's auto classifier approve routine actions for the rest of the run (it still asks when unsure)"
-            className='rounded-full border px-3 py-1.5 text-[11px] font-medium leading-none backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:bg-current/5 active:translate-y-0 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50 dark:focus-visible:ring-orange-400/70 dark:focus-visible:ring-offset-yBlack-900'
+            className='rounded-full border px-3 py-1.5 text-[11px] font-medium leading-none backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:bg-current/5 active:translate-y-0 active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50 dark:focus-visible:ring-orange-400/70 dark:focus-visible:ring-offset-yBlack-900'
             style={{
               backgroundColor: 'transparent',
               borderColor: allowButtonBorderColor,
@@ -245,7 +240,8 @@ export const ToolPermissionDialog: React.FC<ToolPermissionDialogProps> = ({
           <button
             type='button'
             onClick={onAllowAll}
-            className='rounded-full border px-3 py-1.5 text-[11px] font-semibold leading-none backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:bg-current/5 active:translate-y-0 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50 dark:focus-visible:ring-orange-400/70 dark:focus-visible:ring-offset-yBlack-900'
+            disabled={busy}
+            className='rounded-full border px-3 py-1.5 text-[11px] font-semibold leading-none backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:scale-[1.02] hover:bg-current/5 active:translate-y-0 active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50 dark:focus-visible:ring-orange-400/70 dark:focus-visible:ring-offset-yBlack-900'
             style={{
               backgroundColor: 'transparent',
               borderColor: allowAllButtonBorderColor,

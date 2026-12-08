@@ -1,4 +1,7 @@
+import '../../features/chats/__testSupport__/localStorageShim'
 import { renderToStaticMarkup } from 'react-dom/server'
+import type { AgentStreamListItem } from '../../hooks/useRunningAgentStreams'
+import type { ToolCallPermissionRequest } from '../../features/chats/chatTypes'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunningAgentsFloatingButton } from './RunningAgentsFloatingButton'
 
@@ -18,8 +21,16 @@ vi.mock('../ThemeManager/themeConfig', async importOriginal => {
     useHtmlDarkMode: () => themeState.dark,
   }
 })
+const fixture = vi.hoisted(() => ({
+  pathname: '/homepage', visitKey: 'current',
+  panes: new Map<symbol, { visitKey: string; streamId: string }>(),
+  activeStreams: [] as AgentStreamListItem[],
+  chat: { selection: { status: 'settled' }, conversation: {}, streaming: { byId: {} as Record<string, { provider: string }> },
+    toolPermissionRequestsByStream: {} as Record<string, ToolCallPermissionRequest[]>, operationModeUpgradeRequestsByStream: {} },
+}))
 vi.mock('../ChatSelection/ChatSelectionProvider', () => ({ useChatNavigate: () => vi.fn() }))
-vi.mock('react-router-dom', () => ({ useLocation: () => ({ pathname: '/homepage' }) }))
+vi.mock('../ChatPane/QuietComposerLayout', () => ({ useAgentsHeader: () => ({}), usePermissionPanes: () => fixture.panes }))
+vi.mock('react-router-dom', () => ({ useLocation: () => ({ pathname: fixture.pathname, key: fixture.visitKey }) }))
 vi.mock('../../features/chats', () => ({
   selectCurrentConversationId: () => null,
   selectCurrentPath: () => [],
@@ -27,10 +38,12 @@ vi.mock('../../features/chats', () => ({
 }))
 vi.mock('../../hooks/redux', () => ({
   useAppDispatch: () => vi.fn(),
-  useAppSelector: (selector: (state: any) => unknown) => selector({ ui: { notifications: [] }, runningAgentsUi: { expandedSize: null, hiddenForks: {}, collapsedForks: [] } }),
+  useAppSelector: (selector: (state: any) => unknown) => selector({ chat: fixture.chat, agentRunPreviews: { byStreamId: {} }, ui: { notifications: [] }, runningAgentsUi: { expandedSize: null, hiddenForks: {}, collapsedForks: [] } }),
 }))
 vi.mock('../../hooks/useRunningAgentStreams', () => ({
-  useRunningAgentStreams: () => ({ activeStreams: [], streamHistory: [], streamingRoot: { byId: {} } }),
+  useRunningAgentStreams: () => ({ activeStreams: fixture.activeStreams, streamHistory: [], streamingRoot: { byId: {} } }),
+  getAgentForkKey: (stream: AgentStreamListItem) => JSON.stringify(['fork', stream.conversationId, stream.lineageId]),
+  summarizeAgentStreamId: (id: string) => id,
   buildAgentForkGroups: () => ({ activeForks: [], historyForks: [] }),
   excludeViewedAgentFork: (activeStreams: unknown[], streamHistory: unknown[]) => ({ activeStreams, streamHistory }),
   getLineageForkKey: (conversationId: string, lineageId: string) => JSON.stringify(['fork', conversationId, lineageId]),
@@ -94,5 +107,67 @@ describe('agents window presentation', () => {
     const html = render()
     expect(html).toContain('agents-pill fixed')
     expect(html).not.toContain('Group steps')
+  })
+})
+
+describe('background permission in the compact pill', () => {
+  const run = (streamId: string, text: string, overrides: Partial<AgentStreamListItem> = {}): AgentStreamListItem => ({
+    streamId, streamType: 'branch', lineageId: 'same-fork', lineageIdConfirmed: true, conversationId: 'c', projectId: 'p',
+    conversationTitle: 'Example chat', anchorMessageId: `${streamId}-user`, hasError: false, createdAt: '2026-10-10', status: 'active',
+    triggerUserMessageId: `${streamId}-user`, parentMessageId: `${streamId}-user`, parentMessageText: text,
+    currentBranchAnchorMessageId: null, branchAnchorMessageId: null, liveMessageId: null, streamingMessageId: null,
+    lastCompletedMessageId: null, finalMessageId: null, messageId: null, originMessageId: null, rootMessageId: null,
+    activityKind: 'idle', activityLabel: '', completedAt: null, displayName: streamId, ...overrides,
+  })
+  const request = (streamId: string, toolName = 'read_file'): ToolCallPermissionRequest => ({
+    streamId, toolCallId: `${streamId}-tool`, toolCall: { id: `${streamId}-tool`, name: toolName, arguments: {}, status: 'pending' },
+  })
+  beforeEach(() => {
+    fixture.pathname = '/chat/p/c'
+    fixture.panes.clear()
+    fixture.activeStreams = [run('new', 'Foreground prompt'), run('old', 'Original background prompt')]
+    fixture.chat.streaming.byId = { new: { provider: 'openaichatgpt' }, old: { provider: 'claudecode' } }
+    fixture.chat.toolPermissionRequestsByStream = { new: [request('new')], old: [request('old', 'Edit')] }
+  })
+
+  it('morphs for a waiting run, even when a different execution of its fork belongs to Chat', () => {
+    fixture.panes.set(Symbol(), { visitKey: fixture.visitKey, streamId: 'new' })
+    const html = render()
+    expect(html).toContain('data-agent-permission="old"')
+    expect(html).not.toContain('Foreground prompt')
+    expect(html.indexOf('Original background prompt')).toBeLessThan(html.indexOf('Permission requested'))
+    expect(html).toContain('1 pending permission')
+    expect(html).toContain('>Auto<')
+  })
+
+  it('defers to both mounted panes and ignores registrations from an exiting route', () => {
+    fixture.panes.set(Symbol(), { visitKey: fixture.visitKey, streamId: 'new' })
+    fixture.panes.set(Symbol(), { visitKey: fixture.visitKey, streamId: 'old' })
+    expect(render()).not.toContain('data-agent-permission')
+    fixture.visitKey = 'new visit'
+    const html = render()
+    expect(html).toContain('data-agent-permission="old"')
+    expect(html).toContain('2 pending permissions')
+    expect(html).toContain('Next permission, 1 of 2')
+  })
+
+  it('leaves out an unverified parent and does not infer Claude from another run', () => {
+    fixture.panes.set(Symbol(), { visitKey: fixture.visitKey, streamId: 'old' })
+    fixture.activeStreams = [run('new', 'A nearby but unrelated message', { parentMessageId: 'other-user' }), fixture.activeStreams[1]]
+    const html = render()
+    expect(html).toContain('Example chat')
+    expect(html).not.toContain('A nearby but unrelated message')
+    expect(html).not.toContain('>Auto<')
+  })
+
+  it('returns to the idle pill after the requests are removed', () => {
+    fixture.chat.toolPermissionRequestsByStream = {}
+    const html = render()
+    expect(html).not.toContain('data-agent-permission')
+    expect(html).toContain('>agents<')
+  })
+
+  it('does not duplicate approval controls in the detached window', () => {
+    expect(renderToStaticMarkup(<RunningAgentsFloatingButton presentation='window' />)).not.toContain('pending permission')
   })
 })

@@ -2729,6 +2729,8 @@ export const insertBulkMessages = createAsyncThunk<
   }
 })
 
+type ToolDecisionKind = 'permission' | 'operation_mode_upgrade' | 'transcript_revision'
+
 interface DecisionResumeOutcome {
   ok: boolean
   settled?: boolean
@@ -2750,7 +2752,7 @@ interface DecisionResumeOutcome {
  * must preserve the prompt and surface the server's reload action.
  */
 const postDecisionResume = async (
-  body: { streamId: string; toolCallId: string } & Record<string, unknown>
+  body: { streamId: string; toolCallId: string; kind?: ToolDecisionKind } & Record<string, unknown>
 ): Promise<DecisionResumeOutcome> => {
   let status: number | undefined
   try {
@@ -2771,7 +2773,7 @@ const postDecisionResume = async (
     // is fatal rather than retryable.
     const payload = await res.json().catch(() => null)
     if (res.status === 409 && payload?.settlement?.streamId === body.streamId &&
-      payload.settlement.toolCallId === body.toolCallId &&
+      payload.settlement.toolCallId === body.toolCallId && (!body.kind || payload.settlement.kind === body.kind) &&
       ['resolved', 'aborted'].includes(payload.settlement.outcome)) return { ok: false, settled: true, status }
     const carried = payload && typeof payload === 'object' ? (payload as { envelope?: unknown }).envelope : null
     const envelope =
@@ -2821,7 +2823,7 @@ const settleDecisionResume = (
   if (outcome.ok || outcome.settled) return { closeDialog: true }
 
   const stream = state.chat.streaming.byId?.[streamId]
-  const conversationId = state.chat.conversation.currentConversationId
+  const conversationId = stream?.conversationId ?? state.chat.conversation.currentConversationId
   if (conversationId != null) {
     recordLocalChatError(dispatch, null, {
       conversationId,
@@ -2839,6 +2841,10 @@ const settleDecisionResume = (
   if (typeof outcome.status === 'number' && outcome.status < 500) return { closeDialog: true }
   return { closeDialog: false }
 }
+
+const decisionRetryMessage = (outcome: DecisionResumeOutcome) => outcome.status === 409
+  ? 'This request could not be answered. Open the chat to reload the branch.'
+  : 'Could not send your answer. Try again.'
 
 export const loadMessageQueue = createAsyncThunk<void, { conversationId: string; streamId: string }, { state: RootState }>(
   'chat/loadMessageQueue', async ({ conversationId, streamId }, { dispatch }) => {
@@ -3010,56 +3016,50 @@ export const changeOperationMode = createAsyncThunk<
 })
 
 export const respondToToolPermission = createAsyncThunk<
-  void,
+  string | void,
   // auto: Claude runs only — approve this call and switch the run to Claude's auto classifier.
   // The server records it on the run's rows, so the branch's next send stays in auto mode.
-  { allowed: boolean; auto?: boolean; streamId?: string; toolCallId?: string },
+  { allowed: boolean; auto?: boolean; streamId: string; toolCallId: string; kind: 'permission' | 'revision' },
   { state: RootState; extra: ThunkExtraArgument }
 >(
   'chat/respondToToolPermission',
-  async ({ allowed, auto, streamId, toolCallId }, { dispatch, getState }) => {
+  async ({ allowed, auto, streamId, toolCallId, kind }, { dispatch, getState }) => {
     const chat = getState().chat
-    const revision = streamId ? chat.transcriptRevisionRequestsByStream?.[streamId] : undefined
-    const req = toolCallId && revision?.toolCallId === toolCallId ? revision
-      : streamId ? (chat.toolPermissionRequestsByStream[streamId] ?? null) : chat.toolCallPermissionRequest
-    if (toolCallId && req?.toolCallId !== toolCallId) return
-    if (req?.streamId && req?.toolCallId) {
-      // Server-owned loop: resolve the paused decision over /resume.
-      const outcome = await postDecisionResume({
-        streamId: req.streamId,
-        toolCallId: req.toolCallId,
-        decision: req.transcriptRevision
-          ? allowed ? 'approve_transcript_revision' : 'decline_transcript_revision'
-          : !allowed ? 'deny' : auto ? 'allow_auto' : 'allow_once',
-      })
-      // Records the failure first; keeps the dialog open when another click could work.
-      if (!settleDecisionResume(dispatch, getState(), req.streamId, outcome).closeDialog) return
-    }
-    if (req?.streamId && req.toolCallId) dispatch(chatSliceActions.decisionSettled({ streamId: req.streamId, toolCallId: req.toolCallId }))
-    else dispatch(chatSliceActions.toolPermissionResponded())
+    const pending = kind === 'revision' ? chat.transcriptRevisionRequestsByStream?.[streamId]?.toolCallId === toolCallId
+      : chat.toolPermissionRequestsByStream[streamId]?.some(request => request.toolCallId === toolCallId)
+    if (!pending) return
+    const outcome = await postDecisionResume({
+      streamId, toolCallId, kind: kind === 'revision' ? 'transcript_revision' : 'permission',
+      decision: kind === 'revision'
+        ? allowed ? 'approve_transcript_revision' : 'decline_transcript_revision'
+        : !allowed ? 'deny' : auto ? 'allow_auto' : 'allow_once',
+    })
+    if (!settleDecisionResume(dispatch, getState(), streamId, outcome).closeDialog) return decisionRetryMessage(outcome)
+    dispatch(chatSliceActions.decisionSettled({ streamId, toolCallId, kind }))
   }
 )
 
 export const respondToOperationModeUpgrade = createAsyncThunk<
-  void,
-  { approved: boolean; streamId?: string },
+  string | void,
+  { approved: boolean; streamId: string; toolCallId: string; updateComposer?: boolean },
   { state: RootState; extra: ThunkExtraArgument }
->('chat/respondToOperationModeUpgrade', async ({ approved, streamId }, { dispatch, getState }) => {
+>('chat/respondToOperationModeUpgrade', async ({ approved, streamId, toolCallId, updateComposer }, { dispatch, getState }) => {
   const chat = getState().chat
-  const req = streamId ? (chat.operationModeUpgradeRequestsByStream[streamId] ?? null) : chat.operationModeUpgradeRequest
-  if (req?.streamId && req?.toolCallId) {
-    const outcome = await postDecisionResume({
-      streamId: req.streamId,
-      toolCallId: req.toolCallId,
-      decision: approved ? 'switch_to_execute' : 'deny',
-    })
-    if (!settleDecisionResume(dispatch, getState(), req.streamId, outcome).closeDialog) return
-    // An approved Claude plan also ends plan mode. The rows Claude writes from here record it,
-    // so the branch's Plan toggle reads off without a renderer-side reset.
-    if (approved && outcome.ok) dispatch(chatSliceActions.operationModeSet('execute'))
+  if (!chat.operationModeUpgradeRequestsByStream[streamId]?.some(request => request.toolCallId === toolCallId)) return
+  const outcome = await postDecisionResume({ streamId, toolCallId, kind: 'operation_mode_upgrade', decision: approved ? 'switch_to_execute' : 'deny' })
+  const state = getState()
+  if (!settleDecisionResume(dispatch, state, streamId, outcome).closeDialog) return decisionRetryMessage(outcome)
+  if (approved && outcome.ok) {
+    dispatch(chatSliceActions.streamOperationModeObserved({ streamId, mode: 'execute' }))
+    const view = state.chat.conversation
+    if (updateComposer && state.chat.selection.revision === chat.selection.revision && view.currentConversationId != null &&
+        state.chat.selection.status !== 'pending' && state.chat.selection.status !== 'error' &&
+        selectCurrentViewStreamFor(state.chat.streaming, { conversationId: view.currentConversationId,
+          lineageId: view.currentLineageId, path: view.currentPath })?.id === streamId) {
+      dispatch(chatSliceActions.operationModeSet('execute'))
+    }
   }
-  if (req?.streamId) dispatch(chatSliceActions.operationModeUpgradeRespondedForStream(req.streamId))
-  else dispatch(chatSliceActions.operationModeUpgradeResponded())
+  dispatch(chatSliceActions.decisionSettled({ streamId, toolCallId, kind: 'upgrade' }))
 })
 
 export const respondToPlanClarification = createAsyncThunk<
@@ -3098,22 +3098,17 @@ export const cancelPlanClarification = createAsyncThunk<
 )
 
 export const respondToToolPermissionAndEnableAll = createAsyncThunk<
-  void,
-  string | undefined,
+  string | void,
+  { streamId: string; toolCallId: string },
   { state: RootState; extra: ThunkExtraArgument }
->('chat/respondToToolPermissionAndEnableAll', async (streamId, { dispatch, getState }) => {
+>('chat/respondToToolPermissionAndEnableAll', async ({ streamId, toolCallId }, { dispatch, getState }) => {
   const chat = getState().chat
-  const req = streamId ? (chat.toolPermissionRequestsByStream[streamId] ?? null) : chat.toolCallPermissionRequest
-  if (!req?.streamId || !req?.toolCallId || req.transcriptRevision) return
+  if (!chat.toolPermissionRequestsByStream[streamId]?.some(request => request.toolCallId === toolCallId)) return
 
   // Capture the answering run, not the selected branch after the HTTP await.
-  const owner = chat.streaming.byId[req.streamId]
-  const outcome = await postDecisionResume({
-    streamId: req.streamId,
-    toolCallId: req.toolCallId,
-    decision: 'allow_always',
-  })
-  if (!settleDecisionResume(dispatch, getState(), req.streamId, outcome).closeDialog) return
+  const owner = chat.streaming.byId[streamId]
+  const outcome = await postDecisionResume({ streamId, toolCallId, kind: 'permission', decision: 'allow_always' })
+  if (!settleDecisionResume(dispatch, getState(), streamId, outcome).closeDialog) return decisionRetryMessage(outcome)
 
   // The SSE policy update is canonical. Also retain the captured owner's draft if
   // the HTTP acknowledgement beats its event; never change the renderer-wide default.
@@ -3122,9 +3117,8 @@ export const respondToToolPermissionAndEnableAll = createAsyncThunk<
       conversationId: owner.conversationId, lineageId: owner.lineage.lineageId }))
   }
 
-  // Clear only the branch/run prompt that was answered.
-  if (req?.streamId) dispatch(chatSliceActions.toolPermissionRespondedForStream(req.streamId))
-  else dispatch(chatSliceActions.toolPermissionResponded())
+  // Other waiters are settled by the broker's SSE events, not by an unscoped local clear.
+  dispatch(chatSliceActions.decisionSettled({ streamId, toolCallId, kind: 'permission' }))
 })
 
 // LM Studio models loader hook wiring TODO: integrate fetchLmStudioModels into useModels when provider = 'lmstudio'

@@ -1,0 +1,98 @@
+.composer-file-clip {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.composer-file-mirror {
+  color: transparent;
+  user-select: none;
+}
+
+.composer-file-chip {
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 999px;
+}
+
+.composer-file-pill {
+  position: relative;
+  border-radius: inherit;
+  box-decoration-break: clone;
+  --composer-file-default-fill: #e7e5e4;
+  --composer-file-default-highlight: #d9e4f3;
+  background: var(--composer-file-default-fill);
+  /* Keep the chip opaque so the textarea's copy of the filename never shows through. */
+  background: rgb(from var(--composer-file-fill, var(--composer-file-default-fill)) r g b / 1);
+  color: var(--cloud-button-text, #292524);
+  transition: background-color var(--ygg-motion-duration-fast) ease-out;
+}
+
+.dark .composer-file-pill {
+  --composer-file-default-fill: #3b3735;
+  --composer-file-default-highlight: #534038;
+  color: var(--cloud-button-text, #fafaf9);
+}
+
+.composer-file-chip:hover .composer-file-pill,
+.composer-file-chip[aria-expanded='true'] .composer-file-pill {
+  background: var(--composer-file-default-highlight);
+  background: rgb(from var(--composer-file-highlight, var(--composer-file-default-highlight)) r g b / 1);
+}
+
+.composer-file-chip:focus-visible,
+.composer-file-preview:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+
+.dark .composer-file-chip:focus-visible,
+.dark .composer-file-preview:focus-visible {
+  outline-color: #fb923c;
+}
+
+.composer-file-icon {
+  position: absolute;
+  inset-inline-start: .34em;
+  top: 50%;
+  width: .85em;
+  height: .85em;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+/* transitions.dev tooltip: a delayed fade/scale in, with no delay on dismissal.
+   Positioning comes from the portal anchor so the composer never clips the preview. */
+.composer-file-preview {
+  position: fixed;
+  z-index: 100;
+  padding: 8px;
+  transition: opacity var(--ygg-motion-duration-fast) ease-out 80ms,
+              scale var(--ygg-motion-duration-fast) ease-out 80ms;
+}
+
+.composer-file-preview[data-pinned='true'] { transition-delay: 0ms; }
+
+@starting-style {
+  .composer-file-preview { opacity: 0; scale: .98; }
+}
+
+.composer-file-preview-name {
+  padding: 4px 8px 8px;
+  font-size: .8125rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.composer-file-preview-content {
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--cloud-field);
+  font-size: .75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-file-pill, .composer-file-preview { transition: none; }
+}

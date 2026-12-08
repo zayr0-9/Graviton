@@ -1,4 +1,5 @@
-import { isNativeShell } from '../platform/clientCapabilities'
+import { isHostClient, isNativeShell } from '../platform/clientCapabilities'
+import { ProviderModelSettings } from '../components/SettingsPane/ProviderModelSettings'
 import type { HostNetworkBinding, HostNetworkBindingStatus } from '../../../../shared/hostNetworkBinding'
 import MatrixBackgroundSettings from '../components/MatrixBackgroundSettings'
 import { HOST_EXECUTION_CHANGED } from '../services/hostExecutionClient'
@@ -141,7 +142,7 @@ import {
   SubagentToolSettings,
   SUBAGENT_REASONING_EFFORT_OPTIONS,
 } from '../helpers/subagentToolSettings'
-import { normalizeSubagentModelName } from '../helpers/subagentModelNames'
+
 import {
   CONTEXT_DIRECTORY_PRESETS,
   detectContextDirectoryPreset,
@@ -492,15 +493,9 @@ const Settings: React.FC = () => {
   const subagentProviderForModels = subagentSettings.defaultProvider || providers.currentProvider || 'OpenAI (ChatGPT)'
   const { data: subagentModelsData } = useModels(subagentProviderForModels)
   const selectedSubagentModel = subagentModelsData?.models?.find(
-    model =>
-      model.id === subagentSettings.defaultModel ||
-      model.name === subagentSettings.defaultModel ||
-      normalizeSubagentModelName(model.name, subagentProviderForModels) === subagentSettings.defaultModel
+    model => model.id === subagentSettings.defaultModel || model.name === subagentSettings.defaultModel
   )
-  const selectedSubagentModelValue =
-    normalizeSubagentModelName(selectedSubagentModel?.id, subagentProviderForModels) ||
-    normalizeSubagentModelName(subagentSettings.defaultModel, subagentProviderForModels) ||
-    ''
+  const selectedSubagentModelValue = selectedSubagentModel?.id || subagentSettings.defaultModel || ''
   const defaultChatModePrompt = getDefaultChatModePrompt()
   const selectedChatModePrompt =
     operationModePromptSettings.selectedChatPromptId === DEFAULT_CHAT_MODE_PROMPT_ID
@@ -1746,7 +1741,7 @@ const Settings: React.FC = () => {
   }
 
   const handleSubagentModelChange = (modelName: string) => {
-    const nextModel = normalizeSubagentModelName(modelName, subagentProviderForModels)
+    const nextModel = modelName || null
     persistSubagentSettings(
       {
         ...subagentSettings,
@@ -3273,6 +3268,17 @@ const Settings: React.FC = () => {
           </SettingsSection>
         )}
 
+        {isHostClient && (
+          <SettingsSection
+            title='Provider models'
+            description='Add, hide, relabel, or set a default for built-in provider models.'
+            features={[]}
+            style={{ backgroundColor: settingsSolidColorSectionBackground }}
+          >
+            <ProviderModelSettings />
+          </SettingsSection>
+        )}
+
         {isNativeShell && (
           <SettingsSection
             title='Memory'
@@ -3366,13 +3372,13 @@ const Settings: React.FC = () => {
                   onChange={handleSubagentModelChange}
                   options={[
                     { value: '', label: 'Use provider selected/default model' },
-                    ...((subagentModelsData?.models || []).map(model => ({
-                      value:
-                        normalizeSubagentModelName(model.id || model.name, subagentProviderForModels) ||
-                        model.id ||
-                        model.name,
+                    ...(selectedSubagentModelValue && !selectedSubagentModel ? [{
+                      value: selectedSubagentModelValue, label: `${selectedSubagentModelValue} (not in the catalog)`,
+                    }] : []),
+                    ...(subagentModelsData?.models || []).map(model => ({
+                      value: model.id || model.name,
                       label: model.displayName || model.name,
-                    })) as any[]),
+                    })),
                   ]}
                   placeholder='Use provider selected/default model'
                   className='max-w-xl'

@@ -1,3 +1,4 @@
+import '../../features/chats/__testSupport__/localStorageShim'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,10 +7,14 @@ import { AgentsMonitorGrid, getAgentGridCardHeight, getEffectiveCollapsedCells }
 import { AgentRunPreview as AgentRunPreviewComponent } from './AgentRunPreview'
 import { createEmptyStreamState } from '../../features/chats/streamHelpers'
 import type { AgentRunPreview } from '../../features/chats/agentRunPreviewSlice'
+import type { AgentPermission } from './AgentPermissionPanel'
 
 vi.mock('./AgentFollowUpComposer', () => ({ AgentFollowUpComposer: () => <textarea aria-label='Card follow-up' /> }))
 const capture = vi.hoisted(() => ({ byStreamId: {} as Record<string, AgentRunPreview> }))
-vi.mock('../../hooks/redux', () => ({ useAppSelector: (selector: (state: any) => unknown) => selector({ agentRunPreviews: capture }) }))
+vi.mock('../../hooks/redux', () => ({
+  useAppDispatch: () => vi.fn(),
+  useAppSelector: (selector: (state: any) => unknown) => selector({ agentRunPreviews: capture, chat: { streaming: { byId: {} } } }),
+}))
 vi.mock('../ChatMessage/ChatMessage', () => ({ ChatMessage: ({ contentBlocks }: any) => <p>{contentBlocks.filter((block: any) => block.type === 'text').map((block: any) => block.content).join(' ')}</p> }))
 
 const themeState = vi.hoisted(() => ({ enabled: false, dark: false, overrideCardColors: true }))
@@ -380,4 +385,23 @@ describe('deferred grid transcripts', () => {
       vi.unstubAllGlobals()
     }
   })
+})
+
+it('surfaces a hidden or collapsed fork with a decision from a non-representative run', () => {
+  const latest = run('latest', { createdAt: '2026-12-02T00:00:00Z', parentMessageText: 'Latest execution text' })
+  const waiting = run('waiting', { triggerUserMessageId: 'original', parentMessageId: 'original', parentMessageText: 'Waiting execution text' })
+  const neighbor = run('neighbor', { lineageId: 'another-fork' })
+  const { activeForks } = buildAgentForkGroups([latest, waiting, neighbor], [])
+  const key = activeForks.find(fork => fork.representative.streamId === 'latest')!.key
+  const toolCall = { id: 'exact-tool', name: 'edit_file', arguments: {}, status: 'pending' as const }
+  const permissions = new Map<string, AgentPermission[]>([[key, [{ stream: waiting, decision: {
+    kind: 'permission', streamId: waiting.streamId, toolCallId: toolCall.id, request: { toolCall },
+  } }]]])
+  const html = renderToStaticMarkup(<AgentsMonitorGrid activeStreams={[latest, waiting, neighbor]} streamHistory={[]}
+    grouped={false} onOpenFork={() => {}} onOpenChat={() => {}} hiddenForks={{ [key]: ['latest', 'waiting'] }}
+    collapsedForks={[key]} permissionsByFork={permissions} />)
+  expect(html).toContain('data-agent-permission="waiting"')
+  expect(html).toContain('Waiting execution text')
+  expect(html).not.toContain('Latest execution text')
+  expect(html).toContain('Permission needed')
 })

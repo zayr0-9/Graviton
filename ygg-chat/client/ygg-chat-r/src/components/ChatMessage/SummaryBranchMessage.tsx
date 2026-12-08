@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from 'react-redux'
 import { chatSliceActions } from '../../features/chats/chatSlice'
 import type { AppDispatch, RootState } from '../../store/store'
 import type { ChatMessageProps } from './ChatMessage'
+import { submitMessageDraft } from './messageSubmission'
 import { SummarisedMessage } from './SummarisedMessage'
 import { TextArea } from '../TextArea/TextArea'
 import { getCustomChatThemeEnabled, getStoredCustomChatTheme, getThemeModeColor } from '../ThemeManager/themeConfig'
@@ -35,9 +36,10 @@ export function SummaryBranchMessage(props: SummaryBranchMessageProps) {
   }
   const disabled = editing === 'before' ? props.branchBeforeSummaryDisabled : props.branchSubmissionDisabled
   const submit = () => {
-    if (!content.trim() || disabled) return
+    const trimmedContent = content.trim()
+    if (!trimmedContent) return
     const branch = editing === 'before' ? props.onBranchBeforeSummary : props.onBranch
-    if (branch?.(props.id, content.trim())) close()
+    submitMessageDraft(content, Boolean(disabled), branch && (() => branch(props.id, trimmedContent)), close)
   }
   const theme = props.customTheme ?? getStoredCustomChatTheme()
   const themeEnabled = props.customThemeEnabled ?? getCustomChatThemeEnabled()

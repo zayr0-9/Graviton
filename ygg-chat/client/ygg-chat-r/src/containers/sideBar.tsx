@@ -23,6 +23,7 @@ import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
 import { useChatNavigate as useNavigate } from '../components/ChatSelection/ChatSelectionProvider'
 import { ConversationId, Project } from '../../../../shared/types'
+import type { ChatSearchHit, ChatSearchRole } from '../../shared/chatSearch'
 import { Button } from '../components'
 import { MarkdownContent } from '../components/MarkdownContent/MarkdownContent'
 import SearchList, { type SearchResultItem } from '../components/SearchList/SearchList'
@@ -43,7 +44,7 @@ import EditProject from './EditProject'
 import { useAppDispatch } from '../hooks/redux'
 import { useHoverIntent } from '../hooks/useHoverIntent'
 import { useIsMobile, useIsTouchPrimary } from '../hooks/useMediaQuery'
-import { isNativeShell } from '../platform/clientCapabilities'
+import { isHostClient, isNativeShell } from '../platform/clientCapabilities'
 import { useAuth } from '../hooks/useAuth'
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver'
 import {
@@ -53,7 +54,7 @@ import {
   useMoveConversationToProject,
   useProjects,
   useRecentConversations,
-  useSearchTopLevelUserMessages,
+  useChatSearch,
 } from '../hooks/useQueries'
 import { cloneConversation, localApi } from '../utils/api'
 
@@ -928,12 +929,9 @@ const SideBar: React.FC<SideBarProps> = ({
       : null
 
   const [searchQuery, setSearchQuery] = useState('')
-  const {
-    search,
-    clearSearch,
-    searchResults: searchedTopLevelMessages,
-    isSearching,
-  } = useSearchTopLevelUserMessages(null, { forceServerSearch: true })
+  const [submittedSearch, setSubmittedSearch] = useState('')
+  const [searchRole, setSearchRole] = useState<ChatSearchRole>('all')
+  const chatSearch = useChatSearch(isProjectsTab ? submittedSearch : '', searchRole)
 
   const projectNameById = useMemo(() => {
     return new Map<string, string>(
@@ -941,21 +939,21 @@ const SideBar: React.FC<SideBarProps> = ({
     )
   }, [projectData])
 
-  const sidebarSearchResults = useMemo<SearchResultItem[]>(() => {
-    return searchedTopLevelMessages.map(result => {
-      const projectName = result.project_id ? projectNameById.get(String(result.project_id)) : null
-      const notePrefix = result.note ? `${result.note}\n` : ''
-      const contentPreview = `${notePrefix}${result.content}`.trim()
-
-      return {
-        conversationId: result.conversation_id,
-        messageId: result.message_id,
-        content: contentPreview || (projectName ? `Project: ${projectName}` : 'No preview'),
-        conversationTitle: result.conversation_title || 'Untitled conversation',
-        createdAt: result.message_created_at || result.conversation_updated_at || new Date().toISOString(),
-      }
-    })
-  }, [projectNameById, searchedTopLevelMessages])
+  const searchHits = useMemo(() => {
+    const hits = new Map<string, ChatSearchHit>()
+    for (const page of chatSearch.data?.pages ?? []) {
+      for (const hit of page.results) hits.set(hit.message_id, hit)
+    }
+    return hits
+  }, [chatSearch.data])
+  const sidebarSearchResults = useMemo<SearchResultItem[]>(() => Array.from(searchHits.values(), result => ({
+    conversationId: result.conversation_id,
+    messageId: result.message_id,
+    role: result.role,
+    content: result.content,
+    conversationTitle: result.conversation_title || 'Untitled conversation',
+    createdAt: result.message_created_at,
+  })), [searchHits])
 
   // Floating-only sidebar: keep the rail mounted and use the portal as the only full sidebar UI.
   const [isExpandPortalOpen, setIsExpandPortalOpen] = useState(false)
@@ -1107,11 +1105,11 @@ const SideBar: React.FC<SideBarProps> = ({
   }, [closeExpandPortal, isExpandPortalOpen, location.pathname])
 
   useEffect(() => {
-    if (!isProjectsTab && searchQuery) {
+    if (!isProjectsTab) {
       setSearchQuery('')
-      clearSearch()
+      setSubmittedSearch('')
     }
-  }, [isProjectsTab, searchQuery, clearSearch])
+  }, [isProjectsTab])
 
   useEffect(() => {
     setHoverPreviewSearchQuery('')
@@ -1125,35 +1123,26 @@ const SideBar: React.FC<SideBarProps> = ({
 
   const handleSearchChange = (value: string) => {
     setSearchQuery(value)
-    if (!value.trim()) {
-      clearSearch()
-    }
+    if (value.trim() !== submittedSearch) setSubmittedSearch('')
   }
 
   const handleSearchSubmit = () => {
     const trimmedQuery = searchQuery.trim()
-    if (!trimmedQuery) {
-      clearSearch()
-      return
+    if (trimmedQuery && trimmedQuery === submittedSearch) {
+      void chatSearch.refetch()
+    } else {
+      setSubmittedSearch(trimmedQuery)
     }
-
-    search(trimmedQuery)
   }
 
-  const handleSearchResultClick = (conversationId: ConversationId, messageId?: string) => {
-    const match = searchedTopLevelMessages.find(result => {
-      const sameConversation = String(result.conversation_id) === String(conversationId)
-      if (!sameConversation) return false
-      if (!messageId) return true
-      return String(result.message_id) === String(messageId)
-    })
+  const handleSearchResultClick = (_conversationId: ConversationId, messageId: string) => {
+    const match = searchHits.get(messageId)
     if (!match) return
 
     closeExpandPortal(false)
     navigate(getSearchResultHref(match))
-
     setSearchQuery('')
-    clearSearch()
+    setSubmittedSearch('')
   }
 
   const handleConversationHoverStart = useCallback(
@@ -1729,8 +1718,15 @@ const SideBar: React.FC<SideBarProps> = ({
                 onChange={handleSearchChange}
                 onSubmit={handleSearchSubmit}
                 results={sidebarSearchResults}
-                loading={isSearching}
-                onResultClick={(conversationId, messageId) => handleSearchResultClick(conversationId, messageId)}
+                loading={chatSearch.isFetching && !chatSearch.data}
+                failed={!isHostClient || (chatSearch.isError && !chatSearch.isFetchNextPageError)}
+                submitted={!!submittedSearch}
+                role={searchRole}
+                onRoleChange={setSearchRole}
+                onLoadMore={chatSearch.hasNextPage ? () => void chatSearch.fetchNextPage({ cancelRefetch: false }) : undefined}
+                loadingMore={chatSearch.isFetchingNextPage}
+                loadMoreFailed={chatSearch.isFetchNextPageError}
+                onResultClick={handleSearchResultClick}
                 placeholder='Search chat...'
                 dropdownVariant='neutral'
                 dropdownZIndex={enableMiniHoverPreview ? 1301 : 50}

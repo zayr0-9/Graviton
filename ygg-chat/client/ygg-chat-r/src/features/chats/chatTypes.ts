@@ -286,7 +286,8 @@ export interface StreamState {
   // and should stay visible/interruptible in branch-local UIs.
   status: StreamLifecycleStatus
   compactionStatus?: 'started' | 'completed' | 'failed'
-  /** Chat/Agent mode the run is executing in, from its `started` event and later live switches. */
+  /** Provider and mode of the actual run, independent of the selected composer. */
+  provider?: string
   operationMode?: OperationMode
   /** Claude runs: the background tasks keeping the session open (a backgrounded shell, workflow, child agent). */
   backgroundTasks?: HeadlessBackgroundTask[]
@@ -549,9 +550,9 @@ export interface ChatState {
    * independently; a prompt from one stream must never overwrite another stream's only
    * resume correlation.
    */
-  toolPermissionRequestsByStream: Record<string, ToolCallPermissionRequest>
+  toolPermissionRequestsByStream: Record<string, ToolCallPermissionRequest[]>
   transcriptRevisionRequestsByStream?: Record<string, ToolCallPermissionRequest>
-  operationModeUpgradeRequestsByStream: Record<string, OperationModeUpgradeRequest>
+  operationModeUpgradeRequestsByStream: Record<string, OperationModeUpgradeRequest[]>
   planClarificationRequestsByStream: Record<string, PlanClarificationRequest>
   toolAutoApprove: boolean
   toolAutoApproveOverridden?: boolean

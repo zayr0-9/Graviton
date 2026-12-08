@@ -1,6 +1,9 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useAgentsHeader } from '../ChatPane/QuietComposerLayout'
+import { useAgentsHeader, usePermissionPanes } from '../ChatPane/QuietComposerLayout'
+import { AgentPermissionPanel } from './AgentPermissionPanel'
+import { useAgentPermissions } from './useAgentPermissions'
+import { toolPermissionDecisionKey } from '../../features/chats/toolPermissionSelection'
 import { useLocation } from 'react-router-dom'
 import { useChatNavigate as useNavigate } from '../ChatSelection/ChatSelectionProvider'
 import { getChatSelectionHref } from '../../features/chats/chatSelection'
@@ -14,6 +17,7 @@ import {
   buildAgentForkGroups,
   excludeViewedAgentFork,
   getAgentActivityBadgeClasses,
+  getAgentForkKey,
   getLineageForkKey,
   summarizeAgentStreamId,
   useRunningAgentStreams,
@@ -344,7 +348,12 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
   } = useRunningAgentStreams(notes, allConversations, expanded)
   // The run open in Chat is already on screen there. Only while a chat route is showing it:
   // the selection outlives Chat (e.g. on Settings), where the pill should list it again.
-  const onChatRoute = useLocation().pathname.startsWith('/chat/')
+  const location = useLocation()
+  const onChatRoute = location.pathname.startsWith('/chat/')
+  const permissionPanes = usePermissionPanes()
+  const viewedPermissionStreams = useMemo(() => new Set(onChatRoute
+    ? [...permissionPanes.values()].filter(pane => pane.visitKey === location.key).map(pane => pane.streamId)
+    : []), [location.key, onChatRoute, permissionPanes])
   const chatViewSettled = useAppSelector(state =>
     onChatRoute && state.chat.selection.status !== 'pending' && state.chat.selection.status !== 'error'
   )
@@ -367,9 +376,18 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
         : null),
     [allActiveStreams, allStreamHistory, viewedStreamId, viewedForkKey, currentConversationId, currentPath, viewedPreviews]
   )
+  // Permission ownership is more precise than grid visibility: if Chat shows one run of
+  // a fork, another waiting run of that fork still needs somewhere to be answered.
+  const { pending: pendingPermissions, byFork: permissionsByFork } = useAgentPermissions(allActiveStreams, viewedPermissionStreams, !windowMode)
+  const gridActiveStreams = useMemo(() => {
+    if (!pendingPermissions.length) return activeStreams
+    const shown = new Set(activeStreams)
+    const waiting = new Set(pendingPermissions.map(item => item.stream.streamId))
+    return allActiveStreams.filter(stream => shown.has(stream) || waiting.has(stream.streamId))
+  }, [activeStreams, allActiveStreams, pendingPermissions])
   const { activeForks, historyForks } = useMemo(
-    () => buildAgentForkGroups(activeStreams, streamHistory),
-    [activeStreams, streamHistory]
+    () => buildAgentForkGroups(gridActiveStreams, streamHistory),
+    [gridActiveStreams, streamHistory]
   )
   const notifications = useAppSelector(state => state.ui.notifications)
   const hiddenForks = useAppSelector(state => state.runningAgentsUi.hiddenForks)
@@ -409,7 +427,31 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
   const [branchDebugOpen, setBranchDebugOpen] = useState(false)
   const [inlineNotification, setInlineNotification] = useState<UiNotification | null>(null)
   const gridBody = !selectedItem
-  const { hiddenList: hiddenGridForks } = useAgentGridForks(activeStreams, streamHistory, hiddenForks)
+  const [compactPermissionKey, setCompactPermissionKey] = useState<string | null>(null)
+  const compactIndex = Math.max(0, pendingPermissions.findIndex(item => toolPermissionDecisionKey(item.decision) === compactPermissionKey))
+  const compactPermission = !expanded && !headerMode ? pendingPermissions[compactIndex] : undefined
+  const compactApprovalRef = useRef<HTMLDivElement>(null)
+  // Only restore focus if the departing approval owned it; background requests never steal focus.
+  useLayoutEffect(() => {
+    const panel = compactApprovalRef.current
+    return () => {
+      if (!panel?.contains(document.activeElement)) return
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) compactTriggerRef.current?.focus({ preventScroll: true })
+      })
+    }
+  }, [compactPermission?.decision.streamId, compactPermission?.decision.toolCallId, compactPermission?.decision.kind])
+  const hasCompactPermission = Boolean(compactPermission)
+  const reviewPendingPermissions = () => {
+    setSelectedRun(null)
+    setExpanded(true)
+  }
+  const permissionLabel = pendingPermissions.length === 1 ? '1 pending permission' : `${pendingPermissions.length} pending permissions`
+  const shownNotification = pendingPermissions.length ? null : inlineNotification
+  const previewPermissions = selectedItem ? permissionsByFork.get(getAgentForkKey(selectedItem))
+    ?.filter(item => previewWholeFork || item.stream.streamId === selectedItem.streamId) : undefined
+  const hasPermissionsOutsidePreview = !gridBody && pendingPermissions.length > (previewPermissions?.length ?? 0)
+  const { hiddenList: hiddenGridForks } = useAgentGridForks(gridActiveStreams, streamHistory, hiddenForks, permissionsByFork)
   const [hiddenListOpen, setHiddenListOpen] = useState(false)
   const hiddenListId = useId()
   const hiddenToggleRef = useRef<HTMLButtonElement>(null)
@@ -432,7 +474,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
     const observer = new ResizeObserver(measure)
     observer.observe(content)
     return () => observer.disconnect()
-  }, [expanded, gridBody, inlineNotification, pillResize.size?.width, pillResize.size?.height, headerMode, windowMode])
+  }, [expanded, gridBody, shownNotification, hasCompactPermission, pillResize.size?.width, pillResize.size?.height, headerMode, windowMode])
 
   const seenNotificationIdsRef = useRef<Set<string>>(new Set())
   const notificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -545,10 +587,11 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
       : 'bg-neutral-400 dark:bg-neutral-500'
 
   const ariaLabel = useMemo(() => {
-    if (inlineNotification) return inlineNotification.title
-    if (activeStreams.length === 0) return 'Running agents: none active'
-    return `Running agents: ${activeForks.length} active forks, ${activeStreams.length} running executions`
-  }, [activeForks.length, activeStreams.length, inlineNotification])
+    if (pendingPermissions.length) return `Agents: ${permissionLabel}`
+    if (shownNotification) return shownNotification.title
+    if (gridActiveStreams.length === 0) return 'Running agents: none active'
+    return `Running agents: ${activeForks.length} active forks, ${gridActiveStreams.length} running executions`
+  }, [activeForks.length, gridActiveStreams.length, shownNotification, pendingPermissions.length, permissionLabel])
 
   useEffect(() => {
     const activeIds = new Set(notifications.map(notification => notification.id))
@@ -556,6 +599,8 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
       if (!activeIds.has(id)) seenNotificationIdsRef.current.delete(id)
     })
 
+    // Permission wins without consuming a completion that is still current when it clears.
+    if (pendingPermissions.length) return
     // Suppress the whole batch while monitoring; closing the preview must not replay
     // a pending completion and immediately collapse the grid.
     if (expanded && !selectedRun) {
@@ -583,7 +628,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
       setInlineNotification(current => (current?.id === nextNotification.id ? null : current))
       notificationTimerRef.current = null
     }, 4200)
-  }, [notifications, expanded, selectedRun])
+  }, [notifications, expanded, pendingPermissions.length, selectedRun])
 
   useEffect(() => {
     return () => {
@@ -626,7 +671,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
   }
 
   const toggleExpanded = () => {
-    if (inlineNotification || windowMode) return
+    if (shownNotification || windowMode) return
     setExpanded(value => !value)
   }
 
@@ -672,13 +717,14 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
   return (
     <>
       {headerMode && headerTargets.launcher && createPortal(<button ref={compactTriggerRef} type='button' className='quiet-icon relative' style={floatingControlButtonStyle}
-        title={ariaLabel} aria-label={ariaLabel} aria-expanded={expanded} onClick={() => inlineNotification ? openNotification(inlineNotification) : toggleExpanded()}>
+        title={ariaLabel} aria-label={ariaLabel} aria-expanded={expanded} onClick={() => shownNotification ? openNotification(shownNotification) : !expanded && pendingPermissions.length ? reviewPendingPermissions() : toggleExpanded()}>
         <Bot size={20} /><span className={`absolute right-1 top-1 h-2 w-2 rounded-full ${statusTone}`} style={floatingStatusDotStyle} />
-        {activeForks.length > 0 && <span className='absolute bottom-0 right-0 rounded-full bg-neutral-100 px-1 text-[10px] text-neutral-800 dark:bg-neutral-800 dark:text-neutral-100' style={floatingControlButtonStyle}>{activeForks.length}</span>}
+        {(pendingPermissions.length || activeForks.length) > 0 && <span className='absolute bottom-0 right-0 rounded-full bg-neutral-100 px-1 text-[10px] text-neutral-800 dark:bg-neutral-800 dark:text-neutral-100' style={pendingPermissions.length ? floatingAccentBadgeStyle : floatingControlButtonStyle}>{pendingPermissions.length || activeForks.length}</span>}
       </button>, headerTargets.launcher)}
       {headerMode && headerTargets.notice && createPortal(<>
-        <span className='sr-only' role='status' aria-atomic='true'>{inlineNotification?.title ?? ''}</span>
-        {inlineNotification && <button type='button' className='quiet-agent-notice' style={floatingShellStyle} onClick={() => openNotification(inlineNotification)}>{inlineNotification.title}</button>}
+        <span className='sr-only' role='status' aria-atomic='true'>{pendingPermissions.length ? permissionLabel : shownNotification?.title ?? ''}</span>
+        {!expanded && pendingPermissions.length > 0 && <button type='button' className='quiet-agent-notice bg-white text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100' style={floatingShellStyle} onClick={reviewPendingPermissions}>{permissionLabel}</button>}
+        {shownNotification && <button type='button' className='quiet-agent-notice' style={floatingShellStyle} onClick={() => openNotification(shownNotification)}>{shownNotification.title}</button>}
       </>, headerTargets.notice)}
       {headerMode && expanded && <div className='quiet-agents-backdrop' onClick={() => setExpanded(false)} />}
       <BranchDebugModal
@@ -719,7 +765,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
         style={floatingShellStyle}
       >
         <div ref={contentRef} className={windowMode ? 'relative flex h-full w-full flex-col' : 'relative'}
-          style={windowMode ? undefined : { width: pillResize.size ? pillResize.size.width - 2 : expanded && gridBody ? Math.min(1000, pillResize.limits.width - 2) : 'max-content' }}>
+          style={windowMode ? undefined : { width: compactPermission ? 'min(24rem, calc(100vw - 4.5rem))' : expanded && pillResize.size ? pillResize.size.width - 2 : expanded && gridBody ? Math.min(1000, pillResize.limits.width - 2) : 'max-content' }}>
           <div
             ref={pillResize.headerRef}
             onClick={toggleExpanded}
@@ -731,13 +777,30 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
             style={floatingTopRowStyle}
           >
             <>
-              {inlineNotification ? (
+              {compactPermission ? (
+                <div className='flex w-full min-w-0 items-center justify-between gap-2 px-2'>
+                  <span role='status' className='min-w-0 flex-1 text-sm font-medium'>{permissionLabel}</span>
+                  {pendingPermissions.length > 1 && <button type='button' onClick={event => {
+                    event.stopPropagation()
+                    const next = pendingPermissions[(compactIndex + 1) % pendingPermissions.length]
+                    setCompactPermissionKey(toolPermissionDecisionKey(next.decision))
+                  }} className='shrink-0 rounded-full px-2 py-1 text-xs hover:bg-current/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400'
+                    style={floatingControlButtonStyle} aria-label={`Next permission, ${compactIndex + 1} of ${pendingPermissions.length}`}>
+                    {compactIndex + 1}/{pendingPermissions.length} · Next
+                  </button>}
+                  <button ref={compactTriggerRef} type='button' aria-expanded={false} aria-label='Expand agents'
+                    onClick={event => { event.stopPropagation(); reviewPendingPermissions() }}
+                    className={`${cardIconButtonClass} h-9 w-9`} style={floatingControlButtonStyle} title='Expand agents'>
+                    <Expand size={16} aria-hidden='true' />
+                  </button>
+                </div>
+              ) : shownNotification ? (
                 <button
-                  key={`notification-${inlineNotification.id}`}
+                  key={`notification-${shownNotification.id}`}
                   type='button'
                   onClick={event => {
                     event.stopPropagation()
-                    openNotification(inlineNotification)
+                    openNotification(shownNotification)
                   }}
                   className={`group flex min-h-11 max-w-[min(19rem,calc(100vw-6rem))] items-center gap-2 rounded-full px-3 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-emerald-400/70 ${
                     customThemeEnabled
@@ -745,7 +808,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
                       : 'hover:bg-neutral-100/75 dark:hover:bg-neutral-800/70'
                   }`}
                   style={floatingTopRowStyle}
-                  aria-label={inlineNotification.title}
+                  aria-label={shownNotification.title}
                 >
                   <span
                     className='relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-200'
@@ -758,14 +821,14 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
                       className='block truncate text-xs lg:text-sm font-semibold text-neutral-900 dark:text-neutral-100'
                       style={floatingPrimaryTextStyle}
                     >
-                      {inlineNotification.title}
+                      {shownNotification.title}
                     </span>
-                    {inlineNotification.description ? (
+                    {shownNotification.description ? (
                       <span
                         className='block truncate text-[10px] lg:text-[11px] font-medium text-neutral-500 dark:text-neutral-400'
                         style={floatingMutedTextStyle}
                       >
-                        {inlineNotification.description}
+                        {shownNotification.description}
                       </span>
                     ) : null}
                   </span>
@@ -773,6 +836,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
               ) : (
                 <button
                   key='agent-compact'
+                  ref={!headerMode ? compactTriggerRef : undefined}
                   type='button'
                   onClick={event => {
                     event.stopPropagation()
@@ -800,7 +864,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
                     </span>
                     {expanded && (
                       <span className='block text-[10px] font-medium text-neutral-500 dark:text-neutral-400 lg:text-xs' style={floatingMutedTextStyle}>
-                        {activeForks.length} active · {historyForks.length} completed
+                        {pendingPermissions.length ? permissionLabel : `${activeForks.length} active · ${historyForks.length} completed`}
                       </span>
                     )}
                   </span>
@@ -826,6 +890,9 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
                   key='expanded-actions'
                   className='flex shrink-0 items-center gap-1.5'
                 >
+                  {hasPermissionsOutsidePreview && <button type='button' aria-label='Review other pending permissions' title='Review other pending permissions'
+                    onClick={event => { event.stopPropagation(); reviewPendingPermissions() }}
+                    className='rounded-full px-2 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400' style={floatingControlButtonStyle}>Review</button>}
                   {showHiddenToggle && <button ref={hiddenToggleRef} type='button' aria-expanded={hiddenListOpen} aria-controls={hiddenListId}
                     title='Hidden from grid'
                     onClick={event => {
@@ -913,6 +980,16 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
             </>
           </div>
 
+          {compactPermission && <div ref={compactApprovalRef} className='max-h-[max(8rem,calc(100dvh-12rem))] min-w-0 overflow-y-auto overscroll-contain border-t border-neutral-200/70 px-1 pb-2 pt-1 dark:border-neutral-700/70' style={floatingDividerStyle}>
+            <div className='flex min-w-0 items-center justify-between gap-1 px-3 pb-1'>
+              <span className='min-w-0 truncate text-xs font-medium' title={compactPermission.stream.conversationTitle ?? undefined}>
+                {compactPermission.stream.conversationTitle ?? 'Agent run'}
+              </span>
+              <button type='button' onClick={() => navigateToStream(compactPermission.stream)} disabled={!getStreamHref(compactPermission.stream)}
+                className='shrink-0 rounded-full px-2 py-1 text-xs hover:bg-current/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-50' style={floatingControlButtonStyle}>Open chat ↗</button>
+            </div>
+            <AgentPermissionPanel permission={compactPermission} promptStyle={floatingPrimaryTextStyle} />
+          </div>}
           <>
             {expanded && (
               <div
@@ -930,8 +1007,9 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
                 >
                 {gridBody ? (
                   <AgentsMonitorGrid
-                    activeStreams={activeStreams}
+                    activeStreams={gridActiveStreams}
                     streamHistory={streamHistory}
+                    permissionsByFork={permissionsByFork}
                     resizing={pillResize.dragging}
                     grouped={groupPreviewSteps}
                     onOpenFork={stream => openPreview(stream, true)}
@@ -957,7 +1035,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
                     if (event.key === 'Escape') { event.stopPropagation(); closePreview() }
                   }}>
                     <AgentForkCard key={`${previewFork.key}:${previewWholeFork ? 'fork' : selectedItem.streamId}`}
-                      fork={previewFork} run={previewWholeFork ? undefined : selectedItem}
+                      fork={previewFork} run={previewWholeFork ? undefined : selectedItem} permissions={previewPermissions}
                       grouped={groupPreviewSteps} onOpenChat={navigateToStream}
                       fillHeight={Boolean(pillResize.size) || windowMode} className={pillResize.size || windowMode ? 'min-h-0 flex-1' : ''}
                       leading={<button autoFocus type='button' onClick={closePreview} aria-label='Back to agents' title='Back'
