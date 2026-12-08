@@ -6,10 +6,12 @@ import {
   type AgentForkGroup,
   type AgentStreamListItem,
 } from '../../hooks/useRunningAgentStreams'
-import { AgentRunCard, type AgentCardStatus } from './AgentRunCard'
+import { AgentRunCard, useAgentCardTheme, type AgentCardStatus } from './AgentRunCard'
 export { agentCardToneClass, agentStatusDotClass, useAgentCardTheme, type AgentCardStatus } from './AgentRunCard'
 import { AgentRunPreview, type AgentPreviewScrollState } from './AgentRunPreview'
 import { AgentFollowUpComposer } from './AgentFollowUpComposer'
+import { AgentPermissionPanel, type AgentPermission } from './AgentPermissionPanel'
+import { toolPermissionDecisionKey } from '../../features/chats/toolPermissionSelection'
 
 export const forkName = (fork: AgentForkGroup) =>
   fork.representative.conversationTitle || `Conversation ${fork.representative.conversationId || 'Unknown'}`
@@ -52,6 +54,7 @@ interface AgentForkCardProps {
   scrollState?: AgentPreviewScrollState
   /** The grid skips offscreen transcripts; the header always renders. */
   mountTranscript?: boolean
+  permissions?: readonly AgentPermission[]
   fillHeight?: boolean
   className?: string
   style?: CSSProperties
@@ -62,16 +65,18 @@ interface AgentForkCardProps {
  * so header, status, request text, Open chat and transcript stay in step.
  */
 export function AgentForkCard({ fork, run, grouped, onOpenChat, onOpen, leading, actions, scrollState,
-  mountTranscript = true, fillHeight = true, className = '', style }: AgentForkCardProps) {
+  mountTranscript = true, permissions = [], fillHeight = true, className = '', style }: AgentForkCardProps) {
   const stream = run ?? fork.representative
   const status = getAgentCardStatus(fork, run)
   const name = forkName(fork)
   const label = `${name} · ${fork.displayName}`
   // Fork cards show no run-count summary; only a single-run card names its run.
   const detail = run ? `Run ${summarizeAgentStreamId(run.streamId)}` : null
+  const { panelStyle, color } = useAgentCardTheme()
+  const statusWithPermission = permissions.length ? { ...status, label: 'Permission needed' } : status
   return (
-    <AgentRunCard forkKey={fork.key} name={name} identifier={fork.displayName} status={status}
-      detail={detail} detailTitle={run?.streamId} prompt={stream.parentMessageText} leading={leading}
+    <AgentRunCard forkKey={fork.key} name={name} identifier={fork.displayName} status={statusWithPermission}
+      detail={detail} detailTitle={run?.streamId} prompt={permissions.length ? null : stream.parentMessageText} leading={leading}
       className={className} style={style} onOpen={onOpen && (() => onOpen(stream))} actions={<>
           <button type='button' disabled={!stream.conversationId} onClick={() => onOpenChat(stream)} aria-label={`Open chat for ${label}`}
             className='shrink-0 rounded-full px-2 py-1 text-xs font-medium hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-50 dark:hover:bg-white/5'>
@@ -79,11 +84,15 @@ export function AgentForkCard({ fork, run, grouped, onOpenChat, onOpen, leading,
           </button>
           {actions}
       </>}>
+      {permissions.length > 0 && <div tabIndex={0} aria-label='Pending permissions'
+        className='mx-2 mb-1 max-h-[min(46dvh,18rem)] min-h-16 shrink overflow-y-auto overscroll-contain rounded-xl py-1 thin-scrollbar focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400' style={panelStyle}>
+        {permissions.map(permission => <AgentPermissionPanel key={toolPermissionDecisionKey(permission.decision)} permission={permission} promptStyle={{ color: color('toolJobsPrimaryText') }} />)}
+      </div>}
       {mountTranscript && <AgentRunPreview scrollState={scrollState} streamId={stream.streamId} grouped={grouped}
-        isStreaming={status.active} wholeFork={!run} fillHeight={fillHeight}
+        isStreaming={status.active && permissions.length === 0} wholeFork={!run} fillHeight={fillHeight}
         transcriptLabel={run ? `${name} · run ${summarizeAgentStreamId(run.streamId)} transcript` : `${label} transcript`} />}
       {!run && (stream.streamType === 'primary' || stream.streamType === 'branch') &&
-        <AgentFollowUpComposer fork={fork} onOpenChat={onOpenChat} />}
+        <div hidden={permissions.length > 0}><AgentFollowUpComposer fork={fork} onOpenChat={onOpenChat} /></div>}
     </AgentRunCard>
   )
 }

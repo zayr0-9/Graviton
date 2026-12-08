@@ -6,7 +6,8 @@ import { configureStore } from '@reduxjs/toolkit'
 import { AgentsMonitorGrid } from '../src/components/RunningAgentsFloatingButton/AgentsMonitorGrid'
 import { createEmptyStreamState } from '../src/features/chats/streamHelpers'
 import type { AgentRunPreviewState } from '../src/features/chats/agentRunPreviewSlice'
-import type { AgentStreamListItem } from '../src/hooks/useRunningAgentStreams'
+import { getAgentForkKey, type AgentStreamListItem } from '../src/hooks/useRunningAgentStreams'
+import type { AgentPermission } from '../src/components/RunningAgentsFloatingButton/AgentPermissionPanel'
 
 import runningAgentsUiReducer from '../src/features/ui/runningAgentsUiSlice'
 
@@ -26,7 +27,7 @@ const streams = Array.from({ length: 120 }, (_, index): AgentStreamListItem => {
     parentMessageText: null, activityKind: 'text', activityLabel: 'Writing', completedAt: null, displayName: streamId }
 })
 const foreground = { composition: { input: { content: 'Foreground draft' }, imageDrafts: ['foreground-image'] },
-  conversation: { currentConversationId: 'foreground', currentPath: ['foreground-head'] }, messageQueues: {} }
+  conversation: { currentConversationId: 'foreground', currentPath: ['foreground-head'] }, messageQueues: {}, streaming: { byId: {} } }
 const store = configureStore({ reducer: (state = { agentRunPreviews: previews,
   runningAgentsUi: runningAgentsUiReducer(undefined, { type: 'init' }), chat: foreground }, action) => {
   state = { ...state, runningAgentsUi: runningAgentsUiReducer(state.runningAgentsUi, action) }
@@ -40,13 +41,24 @@ const store = configureStore({ reducer: (state = { agentRunPreviews: previews,
 const history: AgentStreamListItem[] = []
 let toggle: () => void
 let refresh: () => void
+let showPermission: (open: boolean) => void
+const waiting = streams[0]
+const permissionsByFork = new Map<string, AgentPermission[]>([[getAgentForkKey(waiting), [{
+  stream: { ...waiting, triggerUserMessageId: 'prompt', parentMessageId: 'prompt', parentMessageText: 'Fixture start prompt' },
+  decision: { kind: 'permission', streamId: waiting.streamId, toolCallId: 'fixture-call', request: {
+    toolCall: { id: 'fixture-call', name: 'read_file', arguments: { path: 'example.txt' }, status: 'pending' },
+  } },
+}]]])
 function Fixture() {
   const [open, setOpen] = useState(true)
   const [items, setItems] = useState(streams)
+  const [permission, setPermission] = useState(false)
+  showPermission = setPermission
   toggle = () => setOpen(value => !value)
   refresh = () => setItems(previous => [...previous])
   return <Provider store={store}><div style={{ width: 1100, height: 600, display: 'flex', flexDirection: 'column' }}>
-    {open && <AgentsMonitorGrid activeStreams={items} streamHistory={history} grouped={false} onOpenFork={() => {}} onOpenChat={() => {}} />}
+    {open && <AgentsMonitorGrid activeStreams={items} streamHistory={history} grouped={false}
+      permissionsByFork={permission ? permissionsByFork : undefined} onOpenFork={() => {}} onOpenChat={() => {}} />}
   </div></Provider>
 }
 const root = createRoot(document.getElementById('root')!)
@@ -156,5 +168,22 @@ const scroller = () => document.querySelector('[aria-label="Agent forks"] > div'
   check(input().value === 'Preserve on rejection', 'Rejection discarded text')
   check(document.body.textContent?.includes('Run unavailable'), 'Rejection was not surfaced')
   results.push('Card draft survives remount; IME is safe; accepted/rejected follow-ups preserve foreground state')
+
+  flushSync(() => showPermission(true))
+  const panel = document.querySelector('[data-agent-permission="run-0"]')!
+  const button = Array.from(panel.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Allow Once')!
+  check(panel.textContent?.includes('Fixture start prompt') && Boolean(button), 'Expanded card lost the run prompt or approval action')
+  check(getComputedStyle(button).color === 'rgb(38, 38, 38)', 'Light theme approval foreground is incorrect')
+  document.documentElement.classList.add('dark')
+  flushSync(() => refresh())
+  check(getComputedStyle(button).color === 'rgb(245, 245, 245)', 'Dark theme approval foreground is incorrect')
+  button.click()
+  await wait()
+  const answers = (window as any).__permissionAnswers
+  check(answers?.length === 1 && answers[0].streamId === 'run-0' && answers[0].toolCallId === 'fixture-call' &&
+    answers[0].kind === 'permission' && answers[0].allowed === true, 'Card did not send the exact displayed approval')
+  flushSync(() => showPermission(false))
+  check(!document.querySelector('[data-agent-permission]') && input().value === 'Preserve on rejection', 'Permission handoff lost the card draft')
+  results.push('Expanded approval shows its initiating prompt, uses light/dark text, and answers the exact run/call without losing a draft')
   return results
 }

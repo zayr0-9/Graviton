@@ -100,8 +100,8 @@ export class DecisionBroker {
       .map(([, entry]) => structuredClone(entry.prompt!)) }
   }
 
-  receipt(streamId: string, toolCallId: string) {
-    for (const kind of ['permission', 'operation_mode_upgrade', 'transcript_revision', 'clarify', 'tool_bridge', 'any']) {
+  receipt(streamId: string, toolCallId: string, expectedKind?: DecisionKind) {
+    for (const kind of expectedKind ? [expectedKind] : ['permission', 'operation_mode_upgrade', 'transcript_revision', 'clarify', 'tool_bridge', 'any']) {
       const receipt = this.settlements.get(`${keyFor(streamId, toolCallId)}::${kind}`) ?? this.receipts?.get(streamId, toolCallId, kind)
       if (receipt) return receipt.event
     }
@@ -201,11 +201,16 @@ export class DecisionBroker {
   }
 
   /** Resolve a pending decision (called by POST /resume). Returns false on no match or wrong decision kind. */
-  resolve(streamId: string, toolCallId: string, decision: Decision): boolean {
+  resolve(streamId: string, toolCallId: string, decision: Decision, expectedKind?: DecisionKind): boolean {
     const key = keyFor(streamId, toolCallId)
     const entry = this.pending.get(key)
-    if (!entry) return (['permission', 'operation_mode_upgrade', 'transcript_revision', 'clarify', 'tool_bridge', 'any'] as DecisionKind[]).some(kind =>
-      decisionMatchesKind(kind, decision) && (this.settlements.get(`${key}::${kind}`) ?? this.receipts?.get(streamId, toolCallId, kind))?.fingerprint === this.fingerprint(decision))
+    // The same call can move from an upgrade to an ordinary permission. In particular,
+    // a delayed `deny` for the upgrade must not be accepted by the new permission phase.
+    if (!entry || (expectedKind && entry.kind !== expectedKind)) {
+      const kinds: DecisionKind[] = expectedKind ? [expectedKind] : ['permission', 'operation_mode_upgrade', 'transcript_revision', 'clarify', 'tool_bridge', 'any']
+      return kinds.some(kind => decisionMatchesKind(kind, decision) &&
+        (this.settlements.get(`${key}::${kind}`) ?? this.receipts?.get(streamId, toolCallId, kind))?.fingerprint === this.fingerprint(decision))
+    }
     if (!decisionMatchesKind(entry.kind, decision)) return false
 
     if (entry.kind === 'permission' && decision === 'allow_always' && this.sessions.get(streamId)?.allowAlways === false) return false

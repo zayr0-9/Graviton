@@ -15,10 +15,8 @@ import {
   abortGeneration,
   cancelPlanClarification,
   chatSliceActions,
-  respondToOperationModeUpgrade,
+
   respondToPlanClarification,
-  respondToToolPermission,
-  respondToToolPermissionAndEnableAll,
   selectCurrentViewStreamFor,
   selectDisplayMessagesFor,
   sendMessage,
@@ -53,7 +51,8 @@ import {
 } from '../SettingsPane/SendButtonAnimationSettings'
 import { StreamingThinkingIndicator } from '../StreamingThinkingIndicator/StreamingThinkingIndicator'
 import { BackgroundTasksIndicator } from '../StreamingThinkingIndicator/BackgroundTasksIndicator'
-import { ToolPermissionDialog } from '../ToolPermissionDialog/ToolPermissionDialog'
+import { usePermissionPane } from '../ChatPane/QuietComposerLayout'
+import { RunToolPermission, useRunToolPermission } from '../ToolPermissionDialog/RunToolPermission'
 import { useTranscriptRevisions } from '../../hooks/useTranscriptRevisions'
 import { parseTranscriptRevisionRequest } from '../../../../../shared/transcriptRevision'
 import { ConversationLinkRootProvider } from '../MarkdownLink/markdownLinkRoot'
@@ -203,12 +202,8 @@ export function ParallelChatPane({
     }
   }, [effectiveStream?.currentBranchAnchorMessageId, messages])
 
-  const permissionRequest = useAppSelector(state =>
-    streamId ? (state.chat.transcriptRevisionRequestsByStream?.[streamId] ?? state.chat.toolPermissionRequestsByStream[streamId] ?? null) : null
-  )
-  const operationModeUpgradeRequest = useAppSelector(state =>
-    streamId ? (state.chat.operationModeUpgradeRequestsByStream[streamId] ?? null) : null
-  )
+  usePermissionPane(streamId)
+  const permissionDecision = useRunToolPermission(streamId)
   const clarificationRequest = useAppSelector(state =>
     streamId ? (state.chat.planClarificationRequestsByStream[streamId] ?? null) : null
   )
@@ -379,31 +374,7 @@ export function ParallelChatPane({
         />
       }
     >
-      {operationModeUpgradeRequest && (
-        <ToolPermissionDialog
-          toolCall={operationModeUpgradeRequest.toolCall}
-          variant='operation-mode-upgrade'
-          onGrant={() =>
-            dispatch(
-              respondToOperationModeUpgrade({ approved: true, streamId: operationModeUpgradeRequest.streamId })
-            )
-          }
-          onDeny={() =>
-            dispatch(
-              respondToOperationModeUpgrade({ approved: false, streamId: operationModeUpgradeRequest.streamId })
-            )
-          }
-        />
-      )}
-      {!operationModeUpgradeRequest && permissionRequest && (
-        <ToolPermissionDialog
-          toolCall={permissionRequest.toolCall}
-          transcriptRevision={permissionRequest.transcriptRevision}
-          onGrant={() => dispatch(respondToToolPermission({ allowed: true, streamId: permissionRequest.streamId, toolCallId: permissionRequest.toolCallId }))}
-          onDeny={() => dispatch(respondToToolPermission({ allowed: false, streamId: permissionRequest.streamId, toolCallId: permissionRequest.toolCallId }))}
-          onAllowAll={() => dispatch(respondToToolPermissionAndEnableAll(permissionRequest.streamId))}
-        />
-      )}
+      {permissionDecision && <RunToolPermission decision={permissionDecision} />}
       {clarificationRequest && (
         <PlanClarificationPanel
           request={clarificationRequest}

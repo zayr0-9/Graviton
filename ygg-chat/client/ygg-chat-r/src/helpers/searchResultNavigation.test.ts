@@ -5,24 +5,19 @@ const result = {
   project_id: 'project-1',
   conversation_id: 'conversation-1',
   message_id: 'message-on-other-branch',
-  match_type: 'fts' as const,
 }
 
 describe('search result navigation', () => {
-  it('anchors full-text hits to the matched message, not just the chat', () => {
+  it('anchors hits to the matched message, not just the chat', () => {
     expect(getSearchResultHref(result)).toBe('/chat/project-1/conversation-1#message-on-other-branch')
   })
 
-  it('anchors fuzzy hits too', () => {
-    expect(getSearchResultHref({ ...result, match_type: 'fuzzy' })).toBe('/chat/project-1/conversation-1#message-on-other-branch')
+  it('encodes message IDs as chat selection anchors', () => {
+    expect(getSearchResultHref({ ...result, message_id: 'other#branch %' })).toBe('/chat/project-1/conversation-1#other%23branch%20%25')
   })
 
   it('distinguishes results on different branches of the same conversation', () => {
     expect(getSearchResultHref({ ...result, message_id: 'sibling-branch-message' })).not.toBe(getSearchResultHref(result))
-  })
-
-  it('does not treat a title-only fallback synthetic id as a message', () => {
-    expect(getSearchResultHref({ ...result, message_id: result.conversation_id, match_type: 'fallback' })).toBe('/chat/project-1/conversation-1')
   })
 
   it('preserves the unknown project route fallback', () => {

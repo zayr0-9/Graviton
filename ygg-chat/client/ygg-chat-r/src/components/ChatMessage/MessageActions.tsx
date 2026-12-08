@@ -3,6 +3,7 @@ import { type CustomChatTheme, getThemeModeColor } from '../ThemeManager/themeCo
 import {
   Check,
   Copy,
+  FileCode2,
   GitBranch,
   MessageCircleQuestion,
   MessageSquarePlus,
@@ -26,6 +27,8 @@ export interface MessageActionsProps {
   onDelete?: () => void
   onCopy?: () => void
   onCopySelection?: () => void
+  onCopySelectionMarkdown?: () => void
+  copiedSelection?: 'plain' | 'markdown' | null
   onExplainSelection?: (position?: { x: number; y: number }) => void
   onAddToNoteSelection?: () => void
   onAddToChatSelection?: () => void
@@ -80,6 +83,8 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
   onDelete,
   onCopy,
   onCopySelection,
+  onCopySelectionMarkdown,
+  copiedSelection,
   onExplainSelection,
   onAddToNoteSelection,
   onAddToChatSelection,
@@ -136,6 +141,7 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
     tone = 'neutral',
     active,
     disabled,
+    split,
   }: {
     key: string
     onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void
@@ -145,25 +151,40 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
     tone?: ActionTone
     active?: boolean
     disabled?: boolean
-  }) => (
-    <button
-      key={key}
-      type='button'
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      aria-label={title}
-      style={themeTones ? {
-        '--message-action-hover-bg': getThemeModeColor(themeTones[active ? 'success' : tone][0], isDarkMode),
-        '--message-action-hover-text': getThemeModeColor(themeTones[active ? 'success' : tone][1], isDarkMode),
-        ...(active ? { color: getThemeModeColor(themeTones.success[1], isDarkMode) } : {}),
-      } as React.CSSProperties : undefined}
-      className={`${buttonBase} ${themeTones ? 'hover:bg-[var(--message-action-hover-bg)] hover:text-[color:var(--message-action-hover-text)]' : active ? 'text-emerald-600 dark:text-emerald-300' : HOVER_TONE_CLASS[tone]} disabled:cursor-not-allowed disabled:opacity-50`}
-    >
-      {icon}
-      {isMenuLayout && <span className='truncate'>{label}</span>}
-    </button>
-  )
+    split?: 'left' | 'right'
+  }) => {
+    const splitShape = split === 'left' ? 'rounded-l-full rounded-r-sm' : 'rounded-l-sm rounded-r-full'
+    const splitPalette = colors
+      ? 'bg-[var(--selection-copy-bg)] text-[color:var(--selection-copy-text)]'
+      : `bg-neutral-100 dark:bg-neutral-800 ${active ? '' : 'text-neutral-700 dark:text-neutral-200'}`
+    const base = split
+      ? `relative flex h-9 min-w-0 items-center justify-center active:opacity-75 focus-visible:z-10 ${splitShape} ${splitPalette} ${FAST_COLOR_TRANSITION_CLASS} ${FOCUS_RING_CLASS} motion-reduce:transition-none`
+      : buttonBase
+    const feedback = themeTones
+      ? 'hover:bg-[var(--message-action-hover-bg)] hover:text-[color:var(--message-action-hover-text)]'
+      : active ? 'text-emerald-600 dark:text-emerald-300' : HOVER_TONE_CLASS[tone]
+
+    return (
+      <button
+        key={key}
+        type='button'
+        onClick={onClick}
+        onMouseDown={split ? event => { if (event.button === 0) event.preventDefault() } : undefined}
+        disabled={disabled}
+        title={title}
+        aria-label={title}
+        style={themeTones ? {
+          '--message-action-hover-bg': getThemeModeColor(themeTones[active ? 'success' : tone][0], isDarkMode),
+          '--message-action-hover-text': getThemeModeColor(themeTones[active ? 'success' : tone][1], isDarkMode),
+          ...(active ? { color: getThemeModeColor(themeTones.success[1], isDarkMode) } : {}),
+        } as React.CSSProperties : undefined}
+        className={`${base} ${feedback} disabled:cursor-not-allowed disabled:opacity-50`}
+      >
+        {icon}
+        {isMenuLayout && !split && <span className='truncate'>{label}</span>}
+      </button>
+    )
+  }
 
   const copyIcon = copied ? (
     <Check size={ICON_SIZE} strokeWidth={ICON_STROKE} aria-hidden='true' />
@@ -213,15 +234,43 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
         </>
       ) : isSelectionVariant ? (
         <>
-          {onCopySelection &&
-            renderAction({
-              key: 'copy-selection',
-              onClick: onCopySelection,
-              title: copied ? 'Copied' : 'Copy selection',
-              label: copied ? 'Copied' : 'Copy selection',
-              active: copied,
-              icon: copyIcon,
-            })}
+          {isMenuLayout && onCopySelection && onCopySelectionMarkdown ? (
+            <div
+              role='group'
+              aria-label='Copy selection'
+              className='grid grid-cols-2 gap-px'
+              style={colors ? {
+                '--selection-copy-bg': getThemeModeColor(colors.settingsCustomThemesButtonBg, isDarkMode),
+                '--selection-copy-text': getThemeModeColor(colors.settingsCustomThemesButtonText, isDarkMode),
+              } as React.CSSProperties : undefined}
+            >
+              {renderAction({
+                key: 'copy-selection',
+                onClick: onCopySelection,
+                title: copiedSelection === 'plain' ? 'Copied as plain text' : 'Copy as plain text',
+                label: '',
+                active: copiedSelection === 'plain',
+                split: 'left',
+                icon: copiedSelection === 'plain' ? <Check size={18} strokeWidth={2.25} aria-hidden='true' /> : <Copy size={18} strokeWidth={2.25} aria-hidden='true' />,
+              })}
+              {renderAction({
+                key: 'copy-selection-markdown',
+                onClick: onCopySelectionMarkdown,
+                title: copiedSelection === 'markdown' ? 'Copied as Markdown' : 'Copy as Markdown',
+                label: '',
+                active: copiedSelection === 'markdown',
+                split: 'right',
+                icon: copiedSelection === 'markdown' ? <Check size={18} strokeWidth={2.25} aria-hidden='true' /> : <FileCode2 size={18} strokeWidth={2.25} aria-hidden='true' />,
+              })}
+            </div>
+          ) : onCopySelection && renderAction({
+            key: 'copy-selection',
+            onClick: onCopySelection,
+            title: copiedSelection === 'plain' ? 'Copied' : 'Copy selection',
+            label: copiedSelection === 'plain' ? 'Copied' : 'Copy selection',
+            active: copiedSelection === 'plain',
+            icon: copiedSelection === 'plain' ? <Check size={ICON_SIZE} strokeWidth={ICON_STROKE} aria-hidden='true' /> : <Copy size={ICON_SIZE} strokeWidth={ICON_STROKE} aria-hidden='true' />,
+          })}
           {onExplainSelection &&
             renderAction({
               key: 'explain',

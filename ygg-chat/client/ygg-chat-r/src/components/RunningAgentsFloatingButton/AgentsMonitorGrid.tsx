@@ -10,11 +10,13 @@ import { AgentGridRow } from './AgentGridRow'
 import { getAgentGridColumns } from './agentGridSplit'
 import { arrangeAgentGridRows, type AgentGridLayout, type AgentGridOrderMode } from './agentGridLayout'
 import { useVisibleAgentGridRows } from './useVisibleAgentGridRows'
+import type { AgentPermission } from './AgentPermissionPanel'
 
 interface AgentsMonitorGridProps {
   activeStreams: AgentStreamListItem[]
   streamHistory: AgentStreamListItem[]
   grouped: boolean
+  permissionsByFork?: ReadonlyMap<string, AgentPermission[]>
   onOpenFork: (stream: AgentStreamListItem) => void
   onOpenChat: (stream: AgentStreamListItem) => void
   /** True while the pill is being drag-resized; card height is re-measured on release. */
@@ -55,7 +57,8 @@ const forkStreamIds = (fork: AgentForkGroup) => [...fork.activeStreams, ...fork.
  * live forks always stay because their card carries the working animation.
  */
 export function useAgentGridForks(activeStreams: AgentStreamListItem[], streamHistory: AgentStreamListItem[],
-  hiddenForks: Record<string, string[]> = NO_HIDDEN_FORKS): { forks: AgentForkGroup[]; hiddenList: AgentForkGroup[] } {
+  hiddenForks: Record<string, string[]> = NO_HIDDEN_FORKS,
+  permissionsByFork?: ReadonlyMap<string, AgentPermission[]>): { forks: AgentForkGroup[]; hiddenList: AgentForkGroup[] } {
   const allForks = useMemo(() => {
     const { activeForks, historyForks } = buildAgentForkGroups(activeStreams, streamHistory)
     return [...activeForks, ...historyForks]
@@ -71,10 +74,10 @@ export function useAgentGridForks(activeStreams: AgentStreamListItem[], streamHi
     const hidden: AgentForkGroup[] = []
     for (const fork of allForks) {
       if (fork.activeStreams.length === 0 && empty.has(fork.representative.streamId)) continue
-      ;(isAgentForkHidden(hiddenForks, fork.key, forkStreamIds(fork)) ? hidden : shown).push(fork)
+      ;(!permissionsByFork?.has(fork.key) && isAgentForkHidden(hiddenForks, fork.key, forkStreamIds(fork)) ? hidden : shown).push(fork)
     }
     return { forks: shown, hiddenList: hidden }
-  }, [allForks, emptyIdsKey, hiddenForks])
+  }, [allForks, emptyIdsKey, hiddenForks, permissionsByFork])
 }
 
 const MIN_CARD_REM = 16
@@ -91,7 +94,7 @@ export function getAgentGridCardHeight(columns: number, viewportPx?: number | nu
 }
 
 /** One live transcript per fork; expanding is optional, never required to monitor output. */
-export function AgentsMonitorGrid({ activeStreams, streamHistory, grouped, onOpenFork, onOpenChat, resizing = false,
+export function AgentsMonitorGrid({ activeStreams, streamHistory, grouped, permissionsByFork, onOpenFork, onOpenChat, resizing = false,
   hiddenForks = NO_HIDDEN_FORKS, onHideFork, onShowFork, onShowAllForks,
   hiddenListOpen = false, hiddenListId, onHiddenListOpenChange, hiddenToggleRef,
   collapsedForks = NO_COLLAPSED_FORKS, onToggleForkCollapsed, scrollStates: sharedScrollStates, orderMode = 'rows' }: AgentsMonitorGridProps) {
@@ -106,7 +109,7 @@ export function AgentsMonitorGrid({ activeStreams, streamHistory, grouped, onOpe
   const scrollStates = sharedScrollStates ?? ownScrollStates.current
   const [columns, setColumns] = useState(1)
   const { color, mutedStyle, secondaryStyle, panelStyle, cardStyle, statusDotStyle } = useAgentCardTheme()
-  const { forks, hiddenList } = useAgentGridForks(activeStreams, streamHistory, hiddenForks)
+  const { forks, hiddenList } = useAgentGridForks(activeStreams, streamHistory, hiddenForks, permissionsByFork)
   const hiddenOpen = hiddenListOpen && hiddenList.length > 0
   const closeHiddenList = () => onHiddenListOpenChange?.(false)
   const focusCard = (key: string) => requestAnimationFrame(() => {
@@ -118,7 +121,7 @@ export function AgentsMonitorGrid({ activeStreams, streamHistory, grouped, onOpe
     onHideFork?.(fork)
     requestAnimationFrame(() => hiddenToggleRef?.current?.focus())
   }
-  const collapsedSet = useMemo(() => new Set(collapsedForks), [collapsedForks])
+  const collapsedSet = useMemo(() => new Set(collapsedForks.filter(key => !permissionsByFork?.has(key))), [collapsedForks, permissionsByFork])
   // The toggle unmounts as the card swaps layout; keep keyboard focus on its replacement.
   const toggleCollapsed = (key: string, collapsed: boolean) => {
     onToggleForkCollapsed?.(key, collapsed)
@@ -247,6 +250,7 @@ export function AgentsMonitorGrid({ activeStreams, streamHistory, grouped, onOpe
               <AgentGridRow label={`Agent row ${rowIndex + 1}`} collapsed={collapsedCells}>
           {row.map((fork, cellIndex) => {
             const stream = fork.representative
+            const permissions = permissionsByFork?.get(fork.key)
             let scrollState = scrollStates.get(fork.key)
             if (!scrollState) {
               scrollState = { top: 0, following: true }
@@ -272,16 +276,16 @@ export function AgentsMonitorGrid({ activeStreams, streamHistory, grouped, onOpe
               </section>
             )
             return (
-              <AgentForkCard key={fork.key} fork={fork} grouped={grouped} onOpen={onOpenFork} onOpenChat={onOpenChat}
+              <AgentForkCard key={fork.key} fork={fork} grouped={grouped} permissions={permissions} onOpen={onOpenFork} onOpenChat={onOpenChat}
                 scrollState={scrollState} mountTranscript={visibleRows === null || visibleRows.has(rowIndex)}
                 style={{ height: cardHeight }}
                 actions={<>
-                  {onToggleForkCollapsed && expandedCount > 1 && <button type='button' data-card-collapse-toggle onClick={() => toggleCollapsed(fork.key, true)}
+                  {!permissions?.length && onToggleForkCollapsed && expandedCount > 1 && <button type='button' data-card-collapse-toggle onClick={() => toggleCollapsed(fork.key, true)}
                     aria-expanded aria-label={`Collapse ${name} · ${fork.displayName}`} title='Collapse card'
                     className={`${cardIconButtonClass} h-7 w-7`} style={mutedStyle}>
                     <ChevronsRightLeft size={16} strokeWidth={2.25} aria-hidden='true' />
                   </button>}
-                  {onHideFork && <button type='button' onClick={() => hideFork(fork)} aria-label={`Hide ${name} · ${fork.displayName}`} title='Hide from grid'
+                  {!permissions?.length && onHideFork && <button type='button' onClick={() => hideFork(fork)} aria-label={`Hide ${name} · ${fork.displayName}`} title='Hide from grid'
                     className={`${cardIconButtonClass} h-7 w-7`} style={mutedStyle}>
                     <EyeOff size={16} strokeWidth={2.25} aria-hidden='true' />
                   </button>}

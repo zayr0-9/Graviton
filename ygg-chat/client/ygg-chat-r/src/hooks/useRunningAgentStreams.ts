@@ -426,7 +426,10 @@ export function useRunningAgentStreams(notes: ResearchNoteItem[] = [], allConver
         null
       const { activityKind, activityLabel } = getStreamActivity(stream)
       const preview = retainedPreviews[streamId]
-      const parentMessage = resolveParentMessage(messagesById, stream) ??
+      const triggerId = stream.triggerUserMessageId
+      const retainedTrigger = triggerId ? preview?.entries.find(({ message }) =>
+        message?.role === 'user' && String(message.id) === String(triggerId) && !isHeimdallScaffoldingMessage(message))?.message : null
+      const parentMessage = retainedTrigger ?? resolveParentMessage(messagesById, stream) ??
         preview?.entries.find(entry => entry.message?.role === 'user' && !isHeimdallScaffoldingMessage(entry.message))?.message ?? null
       const parentPreview = retainAgentParentPreview(
         {

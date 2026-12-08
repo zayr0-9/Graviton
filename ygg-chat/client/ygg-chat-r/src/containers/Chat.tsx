@@ -24,7 +24,8 @@ import 'boxicons/css/boxicons.min.css'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Lock, LockOpen, Settings } from 'lucide-react'
 import { getCompactComposerThemeStyle } from '../components/ChatPane/compactComposerPresentation'
-import { useCompactComposer } from '../components/ChatPane/QuietComposerLayout'
+import { useCompactComposer, usePermissionPane } from '../components/ChatPane/QuietComposerLayout'
+import { RunToolPermission, useRunToolPermission } from '../components/ToolPermissionDialog/RunToolPermission'
 import { CompactComposerMenu, type ComposerMenuPage } from '../components/ChatPane/CompactComposerMenu'
 import { ComposerControlSlot } from '../components/ChatPane/ComposerControlSlot'
 import '../components/ChatPane/quietComposer.css'
@@ -62,7 +63,6 @@ import {
   BackgroundTasksIndicator,
   StreamingThinkingIndicator,
   ToolJobsModal,
-  ToolPermissionDialog,
 } from '../components'
 import { ChatErrorBubble } from '../components/ChatErrorBubble/ChatErrorBubble'
 import { ActionPopoverButton, ActionPopoverDisclosure, ActionPopoverSwitch } from '../components/ActionPopover/ActionPopoverControls'
@@ -125,9 +125,6 @@ import {
   initializeUserAndConversation,
   Message,
   respondToPlanClarification,
-  respondToOperationModeUpgrade,
-  respondToToolPermission,
-  respondToToolPermissionAndEnableAll,
   restoreStreamFileEdits,
   resumeInFlightStreams,
   selectCcCwd,
@@ -1286,16 +1283,8 @@ function Chat() {
     summaryMessageId: compactionSummaryMessageId,
   }, compactionView)
   const canStopCompaction = isCurrentBranchCompacting
-  const toolCallPermissionRequest = useAppSelector(state =>
-    streamState.id
-      ? (state.chat.transcriptRevisionRequestsByStream?.[streamState.id] ?? state.chat.toolPermissionRequestsByStream[streamState.id] ?? null)
-      : null
-  )
-  const operationModeUpgradeRequest = useAppSelector(state =>
-    streamState.id
-      ? (state.chat.operationModeUpgradeRequestsByStream[streamState.id] ?? null)
-      : null
-  )
+  usePermissionPane(streamState.id)
+  const permissionDecision = useRunToolPermission(streamState.id)
   const planClarificationRequest = useAppSelector(state =>
     streamState.id
       ? (state.chat.planClarificationRequestsByStream[streamState.id] ?? null)
@@ -6928,34 +6917,7 @@ function Chat() {
                 </>
               )}
             >
-              {operationModeUpgradeRequest && (
-                <ToolPermissionDialog
-                  toolCall={operationModeUpgradeRequest.toolCall}
-                  variant='operation-mode-upgrade'
-                  onGrant={() =>
-                    dispatch(respondToOperationModeUpgrade({ approved: true, streamId: operationModeUpgradeRequest.streamId }))
-                  }
-                  onDeny={() =>
-                    dispatch(respondToOperationModeUpgrade({ approved: false, streamId: operationModeUpgradeRequest.streamId }))
-                  }
-                />
-              )}
-              {!operationModeUpgradeRequest && toolCallPermissionRequest && (
-                <ToolPermissionDialog
-                  toolCall={toolCallPermissionRequest.toolCall}
-                  transcriptRevision={toolCallPermissionRequest.transcriptRevision}
-                  onGrant={() =>
-                    dispatch(respondToToolPermission({ allowed: true, streamId: toolCallPermissionRequest.streamId, toolCallId: toolCallPermissionRequest.toolCallId }))
-                  }
-                  onDeny={() =>
-                    dispatch(respondToToolPermission({ allowed: false, streamId: toolCallPermissionRequest.streamId, toolCallId: toolCallPermissionRequest.toolCallId }))
-                  }
-                  onAllowAll={() => dispatch(respondToToolPermissionAndEnableAll(toolCallPermissionRequest.streamId))}
-                  onAllowAuto={isClaudeSession ? () =>
-                    dispatch(respondToToolPermission({ allowed: true, auto: true, streamId: toolCallPermissionRequest.streamId }))
-                    : undefined}
-                />
-              )}
+              {permissionDecision && <RunToolPermission decision={permissionDecision} claudeFallback={isClaudeSession} updateComposer />}
               {planClarificationRequest && (
                 <PlanClarificationPanel
                   request={planClarificationRequest}
@@ -6969,7 +6931,7 @@ function Chat() {
               <ComposerControlSlot compact={compactComposer} target={compactActivityTarget}>
               {showComposerSummaryPanels && (
                 <div
-                  className={`mx-2 ${toolCallPermissionRequest || operationModeUpgradeRequest ? 'mt-1' : 'mt-2'} mb-1 ${
+                  className={`mx-2 ${permissionDecision ? 'mt-1' : 'mt-2'} mb-1 ${
                     showComposerSummaryPanelsAsRow ? 'flex gap-2' : 'block'
                   }`}
                 >

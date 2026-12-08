@@ -3,6 +3,7 @@ import { planMessageDeletion } from '../persistence/claudeMessageDeletion.js'
 import { assertClaudeTransferable, loadTransferSourceRows, transferredMessageMeta } from '../persistence/messageTransfer.js'
 import { cloneConversation, ConversationCloneError } from '../persistence/conversationClone.js'
 import { isClaudeTranscriptMessage } from '../../../../../shared/claudeProvider.js'
+import { LOCAL_USER_ID } from '../../../../../shared/localUser.js'
 import type Database from 'better-sqlite3'
 import type { Express } from 'express'
 import path from 'node:path'
@@ -13,6 +14,8 @@ import { selectSnapshotBranch, type BranchSnapshotTarget } from '../persistence/
 import { compactMessageBody } from '../persistence/messageBodyCompaction.js'
 import { HookRunRepo } from '../persistence/hookRunRepo.js'
 import { buildTopLevelUserMessagesCte } from '../../topLevelUserMessages.js'
+import { CHAT_SEARCH_ROLES, type ChatSearchRole } from '../../../shared/chatSearch.js'
+import { CHAT_SEARCH_MAX_QUERY_LENGTH, ChatSearchRepo } from '../persistence/chatSearchRepo.js'
 
 interface AppAutomationRouteDeps {
   db: Database.Database
@@ -714,6 +717,30 @@ export function registerAppAutomationRoutes(app: Express, deps: AppAutomationRou
     } catch (error) {
       console.error('[HeadlessServer] Error searching app conversations:', error)
       res.status(500).json({ error: 'Failed to search conversations' })
+    }
+  })
+
+  let chatSearchRepo: ChatSearchRepo | undefined
+  // Use a JSON body so searches (including URLs with private query params) aren't logged as request URLs.
+  app.post('/api/app/conversations/search/messages', (req, res) => {
+    const { query: rawQuery, role = 'all', offset = 0 } = req.body ?? {}
+    const query = typeof rawQuery === 'string' ? rawQuery.trim() : ''
+    if (!query || query.length > CHAT_SEARCH_MAX_QUERY_LENGTH || query.includes('\0')) {
+      res.status(400).json({ error: 'A valid search query is required' })
+      return
+    }
+    if (typeof role !== 'string' || !CHAT_SEARCH_ROLES.includes(role as ChatSearchRole)
+      || !Number.isSafeInteger(offset) || offset < 0) {
+      res.status(400).json({ error: 'Invalid search role or offset' })
+      return
+    }
+
+    try {
+      chatSearchRepo ??= new ChatSearchRepo(db)
+      res.json(chatSearchRepo.search({ userId: LOCAL_USER_ID, query, role: role as ChatSearchRole, offset }))
+    } catch (error) {
+      console.error('[HeadlessServer] Error searching chat messages:', error)
+      res.status(500).json({ error: 'Failed to search chat messages' })
     }
   })
 

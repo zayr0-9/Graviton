@@ -11,6 +11,7 @@ import { getMarkdownThemeVars, useCustomChatTheme, useHtmlDarkMode } from '../Th
 
 interface MarkdownContentProps {
   content: string
+  fontSize?: number
   className?: string
   style?: React.CSSProperties
 }
@@ -29,15 +30,18 @@ const MARKDOWN_COMPONENTS = { pre: MarkdownPre, table: MarkdownTable }
  * Shared compact Markdown renderer for read-only app surfaces such as plans and conversation previews.
  * It deliberately does not enable raw HTML.
  */
-export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, className = '', style }) => {
+export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, fontSize, className = '', style }) => {
   const { theme, enabled } = useCustomChatTheme()
   const isDarkMode = useHtmlDarkMode()
   const themeStyle = enabled ? getMarkdownThemeVars(theme, isDarkMode) : undefined
+  const defaultFontSizeClass = fontSize === undefined
+    ? '!text-[0.8125em] sm:!text-[0.8125em] xl:!text-[0.8125em] 2xl:!text-[0.8125em] 3xl:!text-[0.8125em]'
+    : ''
 
   return (
     <div
-      className={`${SHARED_TEXT_MARKDOWN_CLASS} !pb-0 !text-[0.8125em] sm:!text-[0.8125em] xl:!text-[0.8125em] 2xl:!text-[0.8125em] 3xl:!text-[0.8125em] ${className}`}
-      style={{ ...themeStyle, ...style }}
+      className={`${SHARED_TEXT_MARKDOWN_CLASS} !pb-0 ${defaultFontSizeClass} ${className}`}
+      style={{ ...themeStyle, ...style, ...(fontSize === undefined ? {} : { fontSize }) }}
     >
       <AppMarkdown
         remarkPlugins={[remarkGfm]}

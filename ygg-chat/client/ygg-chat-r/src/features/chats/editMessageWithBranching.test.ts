@@ -22,7 +22,7 @@ import type { Message } from './chatTypes'
 import chatReducer, { chatSliceActions } from './chatSlice'
 import { resolveBranchToolApproval } from './branchToolApproval'
 import { branchModelKey } from './branchModelSelection'
-import { editMessageWithBranching, readServerLoopRejection, respondToToolPermissionAndEnableAll, sendMessage, sendMessageToBranch } from './chatActions'
+import { editMessageWithBranching, readServerLoopRejection, respondToOperationModeUpgrade, respondToToolPermission, respondToToolPermissionAndEnableAll, sendMessage, sendMessageToBranch } from './chatActions'
 import { prepareImageFiles } from './imagePreparation'
 import { runServerChatLoop } from './mainChatClient'
 import { createStreamingRun, finishStreamingRun } from './streamRunTracking'
@@ -623,7 +623,7 @@ describe('branch-scoped permission carryover', () => {
     state.chat = { ...state.chat, toolAutoApprove: false, branchToolApprovalDrafts: {} }
     let acknowledge!: (response: Response) => void
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { acknowledge = resolve })))
-    const pending = dispatch(respondToToolPermissionAndEnableAll('branch-A'))
+    const pending = dispatch(respondToToolPermissionAndEnableAll({ streamId: 'branch-A', toolCallId: 'native' }))
     await vi.waitFor(() => expect(acknowledge).toBeTypeOf('function'))
     state.chat = { ...state.chat, conversation: { ...state.chat.conversation, currentLineageId: 'other', currentPath: [] } }
     acknowledge(new Response(JSON.stringify(ok ? { success: true } : { error: 'temporarily unavailable' }), { status: ok ? 200 : 503, headers: { 'Content-Type': 'application/json' } }))
@@ -639,4 +639,53 @@ describe('branch-scoped permission carryover', () => {
       expect(vi.mocked(runServerChatLoop).mock.calls.at(-1)?.[0].request.toolAutoApprove).toBe(true)
     }
   })
+})
+
+it('fences stale approval buttons by exact stream, tool call and phase', async () => {
+  const { dispatch, state } = setup([message('u1')], [])
+  const toolCall = { id: 't2', name: 'edit_file', arguments: {}, status: 'pending' as const }
+  state.chat = chatReducer(state.chat, chatSliceActions.toolPermissionRequested({ streamId: 'branch-A', toolCallId: toolCall.id, toolCall }))
+  const fetch = vi.fn(() => Promise.resolve(new Response('{"success":true}', { status: 200 })))
+  vi.stubGlobal('fetch', fetch)
+  const stale = { streamId: 'branch-A', toolCallId: 't1' }
+  await dispatch(respondToToolPermission({ ...stale, kind: 'permission', allowed: true, auto: true }))
+  await dispatch(respondToToolPermissionAndEnableAll(stale))
+  await dispatch(respondToOperationModeUpgrade({ ...stale, toolCallId: toolCall.id, approved: false }))
+  expect(fetch).not.toHaveBeenCalled()
+  expect(state.chat.toolPermissionRequestsByStream['branch-A'].map(request => request.toolCallId)).toEqual(['t2'])
+})
+
+it('keeps a permission that follows a same-ID background mode upgrade before HTTP acknowledgement', async () => {
+  vi.useRealTimers()
+  const { dispatch, state } = setup([message('u1')], [])
+  const target = { streamId: 'branch-A', toolCallId: 'same' }
+  const request = { ...target, toolCall: { id: 'same', name: 'edit_file', arguments: {}, status: 'pending' as const } }
+  state.chat = { ...state.chat, operationMode: 'plan' }
+  state.chat = chatReducer(state.chat, chatSliceActions.operationModeUpgradeRequested(request))
+  let acknowledge!: (response: Response) => void
+  const fetch = vi.fn(() => new Promise<Response>(resolve => { acknowledge = resolve }))
+  vi.stubGlobal('fetch', fetch)
+  const result = dispatch(respondToOperationModeUpgrade({ ...target, approved: true }))
+  await vi.waitFor(() => expect(acknowledge).toBeTypeOf('function'))
+  state.chat = chatReducer(state.chat, chatSliceActions.decisionSettled(target))
+  state.chat = chatReducer(state.chat, chatSliceActions.toolPermissionRequested(request))
+  acknowledge(new Response('{"success":true}', { status: 200 }))
+  await result
+  expect(fetch).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    body: expect.stringContaining('"decision":"switch_to_execute"'),
+  }))
+  expect(state.chat.operationMode).toBe('plan')
+  expect(state.chat.streaming.byId['branch-A'].operationMode).toBe('execute')
+  expect(state.chat.toolPermissionRequestsByStream['branch-A'][0]?.toolCallId).toBe('same')
+})
+
+it('keeps a prompt open and returns a retry message if the answer did not reach the host', async () => {
+  const { dispatch, state } = setup([message('u1')], [])
+  const target = { streamId: 'branch-A', toolCallId: 'tc' }
+  state.chat = chatReducer(state.chat, chatSliceActions.toolPermissionRequested({ ...target,
+    toolCall: { id: 'tc', name: 'read_file', arguments: {}, status: 'pending' } }))
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('{}', { status: 503 }))))
+  await expect(dispatch(respondToToolPermission({ ...target, kind: 'permission', allowed: true })).then(result => result.payload))
+    .resolves.toBe('Could not send your answer. Try again.')
+  expect(state.chat.toolPermissionRequestsByStream['branch-A'][0]?.toolCallId).toBe('tc')
 })

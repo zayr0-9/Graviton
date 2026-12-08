@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import type { BaseModel, Project, SubagentRunRow } from '../../../../shared/types'
 import { ConversationId, ProjectId, ProjectWithLatestConversation } from '../../../../shared/types'
+import type { ChatSearchPage, ChatSearchRole } from '../../shared/chatSearch'
 import type { LocalFileEntry, LocalFileListingResponse, LocalFileSearchResponse } from '../../shared/localFileBrowser'
 import type {
   LocalGitActionResponse,
@@ -1054,112 +1055,23 @@ export function useFilteredModels(provider: string | null) {
   }
 }
 
-export interface TopLevelUserMessageSearchHit {
-  conversation_id: ConversationId
-  project_id: ProjectId | null
-  conversation_title: string | null
-  message_id: string
-  message_created_at: string
-  conversation_updated_at: string | null
-  content: string
-  note: string | null
-  match_type: 'fts' | 'fuzzy' | 'fallback'
-  score: number
-}
-
-/**
- * Search top-level user messages across conversations.
- * Electron: Uses local SQLite endpoint with FTS-first + fuzzy fallback.
- * Web: Falls back to existing cloud conversation search endpoint shape.
- */
-export function useSearchTopLevelUserMessages(
-  projectId?: string | null,
-  options?: {
-    forceServerSearch?: boolean
-  }
-) {
+export function useChatSearch(query: string, role: ChatSearchRole) {
   const { userId } = useAuth()
-  const shouldSearchServer = options?.forceServerSearch ?? true
-  const [searchResults, setSearchResults] = useState<TopLevelUserMessageSearchHit[]>([])
-  const [isSearching, setIsSearching] = useState(false)
-  const [searchedFromServer, setSearchedFromServer] = useState(false)
 
-  const searchServer = useCallback(
-    async (query: string): Promise<TopLevelUserMessageSearchHit[]> => {
-      if (!query.trim()) return []
-
-      if (isHostClient) {
-        if (!userId) {
-          console.warn('[useSearchTopLevelUserMessages] No userId available, skipping local search')
-          return []
-        }
-
-        const params = new URLSearchParams({ q: query, limit: '20', userId })
-        if (projectId) {
-          params.set('projectId', projectId)
-        }
-
-        try {
-          const results = await localApi.get<TopLevelUserMessageSearchHit[]>(
-            `/app/conversations/search/top-level-users?${params.toString()}`
-          )
-          return results || []
-        } catch (error) {
-          console.error('Local top-level user message search failed:', error)
-          return []
-        }
-      }
-
-      // Every supported client is served by the Graviton host.
-      return []
+  return useInfiniteQuery({
+    queryKey: ['chat-search', userId, query, role],
+    queryFn: ({ pageParam, signal }) => {
+      if (!userId) throw new Error('Local identity unavailable')
+      return localApi.post<ChatSearchPage>('/app/conversations/search/messages', { query, role, offset: pageParam }, { signal })
     },
-    [projectId, userId]
-  )
-
-  const search = useCallback(
-    async (query: string) => {
-      const trimmed = query.trim()
-      if (!trimmed) {
-        setSearchResults([])
-        setSearchedFromServer(false)
-        return
-      }
-
-      if (!shouldSearchServer) {
-        setSearchResults([])
-        setSearchedFromServer(false)
-        return
-      }
-
-      setIsSearching(true)
-
-      try {
-        const serverResults = await searchServer(trimmed)
-        setSearchResults(serverResults)
-        setSearchedFromServer(true)
-      } catch (error) {
-        console.error('Top-level user message search failed:', error)
-        setSearchResults([])
-        setSearchedFromServer(false)
-      } finally {
-        setIsSearching(false)
-      }
-    },
-    [searchServer, shouldSearchServer]
-  )
-
-  const clearSearch = useCallback(() => {
-    setSearchResults([])
-    setSearchedFromServer(false)
-  }, [])
-
-  return {
-    search,
-    clearSearch,
-    searchResults,
-    isSearching,
-    searchedFromServer,
-  }
+    initialPageParam: 0,
+    getNextPageParam: page => page.nextOffset ?? undefined,
+    enabled: isHostClient && !!query,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
 }
 
 /**
