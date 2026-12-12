@@ -43,6 +43,7 @@ describe('buildServerLoopRequest', () => {
   it.each(['send', 'branch', 'edit'] as const)('sends Max for %s only on supported ChatGPT models without losing the preference', op => {
     const params = { ...base, messageId: 'm1', think: true, reasoningLevel: 'max' as const, reasoningConfig: { effort: 'max', summary: 'auto' } }
     for (const [provider, modelName, effort] of [
+      ['openaichatgpt', 'GPT-6.3-Astra', 'max'],
       ['openaichatgpt', 'GPT-6.2-Sol', 'max'],
       ['OpenAI (ChatGPT)', 'GPT-6-Luna', 'max'],
       ['openai', 'gpt-5.6-terra', 'max'],

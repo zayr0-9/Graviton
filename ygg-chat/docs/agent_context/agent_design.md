@@ -5,6 +5,12 @@ paths:
   - "client/ygg-chat-r/src/components/InputTextArea/**"
   - "client/ygg-chat-r/src/components/ThemeManager/**"
   - "client/ygg-chat-r/src/components/Heimdall/**"
+  - "client/ygg-chat-r/src/containers/rightBar.tsx"
+  - "client/ygg-chat-r/src/containers/rightBarWorkspace.css"
+  - "client/ygg-chat-r/src/components/BrowserPane/BrowserPane.tsx"
+  - "client/ygg-chat-r/src/components/MarkdownContent/ResearchNotePane.tsx"
+  - "client/ygg-chat-r/src/containers/RightBarFileExplorer.tsx"
+  - "client/ygg-chat-r/src/containers/rightBarFileExplorer.css"
   - "client/ygg-chat-r/src/index.css"
   - "client/ygg-chat-r/src/components/motion.ts"
   - "client/ygg-chat-r/src/hooks/useHoverIntent.ts"
@@ -34,7 +40,7 @@ The current preferred direction is minimalist glass that is also theme-aware: ro
 - Add borders only when the UI becomes unclear without them, such as selected state, destructive state, or tight hit-area separation.
 - If a border is needed, keep it subtle and local. Do not create a full outlined-card aesthetic.
 - Keep surfaces visually flat and calm rather than raised.
-- Respect the custom theme system for any modal, pane, project/editor, settings-like panel, chat surface, input surface, badge, active toggle, or reusable control that can appear in themed app chrome.
+- Every new or updated UI component must source its colors from custom-theme keys when custom theming is enabled. This applies to modals, panes, editors, chat, inputs, badges, controls, and their interaction states.
 - Prefer borrowing existing semantic theme tokens over adding new ones. If a component resembles an existing surface, reuse tokens such as `settingsPaneBodyBg`, `settingsCustomThemesCardBg`, `settingsCustomThemesInnerCardBg`, `conversationToolbarBg`, `authModalBackdrop`, `toolJobsPrimaryText`, `toolJobsMutedText`, `settingsCustomThemesButtonBg`, `composerToggleActiveBg`, and related text/border tokens.
 - Add new theme tokens only when no existing semantic token fits. When adding tokens, update both frontend and Electron theme schemas in lockstep, plus the ThemeManager editor controls.
 
@@ -53,34 +59,18 @@ The current preferred direction is minimalist glass that is also theme-aware: ro
 - Keep icons visually consistent: usually `size={18}` and `strokeWidth={2.25}`.
 - Provide `title` and `aria-label` for icon-only buttons.
 - Use `aria-pressed` for toggles.
-- Include focus-visible rings for keyboard accessibility. Accessibility focus rings are allowed even when visual outlines are avoided.
+- Keep keyboard focus visible. Use a theme-colored focus ring for buttons; for text inputs and textareas, use a contrasting theme-backed background fill instead.
 - Use pressed motion: return to baseline and scale down slightly.
 - Hover motion may use a slight lift or scale, but avoid adding hover shadows.
 - Prefer brighter background or opacity changes for hover/active states.
 
 ### Minimal Control Button Pattern
 
-Use this as a starting point for compact circular buttons in the current minimal style:
-
-```tsx
-const controlButtonClass =
-  'group/control relative flex h-11 w-11 items-center justify-center rounded-full bg-white/85 text-stone-700 backdrop-blur-xl transition-[background-color,color,transform] duration-200 hover:-translate-y-0.5 hover:scale-105 hover:bg-white hover:text-stone-950 active:translate-y-0 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-50 dark:bg-yBlack-900/85 dark:text-stone-200 dark:hover:bg-neutral-900 dark:hover:text-white dark:focus-visible:ring-orange-400/70 dark:focus-visible:ring-offset-yBlack-900'
-```
-
-For non-destructive active/toggled states, prefer fill/color changes rather than borders or shadows:
-
-```tsx
-const controlButtonActiveClass =
-  'bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-800 dark:bg-orange-500/15 dark:text-orange-100 dark:hover:bg-orange-500/25 dark:hover:text-orange-50'
-```
+Use `settingsCustomThemesButtonBg` and `settingsCustomThemesButtonText` for the idle fill and foreground, with a `currentColor` focus-visible outline. For a non-destructive active/toggled state, prefer the paired `composerToggleActiveBg` and `composerToggleActiveText` keys over borders or shadows. Derive hover fills from those same colors. Keep the control circular and use small, motion-safe lift and press transitions.
 
 ### Control Cluster Container
 
-Wrap related controls in a rounded translucent shell, but keep it flat:
-
-```tsx
-className='flex items-center gap-2 rounded-full bg-white/25 p-1.5 backdrop-blur-xl dark:bg-black/20'
-```
+Wrap related controls in a flat, rounded shell. Use a translucent variant of `settingsCustomThemesCardBg` for the fill, with `rounded-full` and `backdrop-blur-xl` for shape and blur.
 
 For hover-revealed row action panels, keep the panel itself pill-shaped (`rounded-full`) so it visually supports circular icon controls. Avoid square or mildly rounded shells like `rounded-md` around circular buttons.
 
@@ -92,7 +82,8 @@ isHovering ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
 
 ### Cards, Inputs, and Modals
 
-- Prefer background tone changes over outlines: `bg-white/50`, `dark:bg-black/15`, `backdrop-blur-xl`.
+- Prefer background tone changes over outlines. Use `settingsCustomThemesInnerCardBg` for resting fields and a soft/pastel theme fill such as `composerToggleActiveBg` or `settingsCustomThemesAccentBg` for focus.
+- Do not add a bright outline, ring, or inset shadow to a text input or textarea on focus. Fill the whole field background, including the shell when the field has an icon or button beside it. Keep the fill visibly distinct from the resting state for keyboard users, and verify text, placeholder, and caret contrast in both modes. Keep focus rings on separate buttons and other controls.
 - Avoid `shadow-*`, arbitrary `shadow-[...]`, and inset highlight shadows unless explicitly requested.
 - Avoid `border-*` as the default card/input style. Use `border-transparent` only when a shared component requires a border reset.
 - Keep modal chrome simple: translucent backdrop, rounded container, no heavy outline, no drop shadow.
@@ -107,7 +98,7 @@ Use the agent options popover (`src/components/ActionPopover/ActionPopover.tsx`,
 - Use `settingsCustomThemesInnerCardBg` for fields and quiet hover fills, `settingsCustomThemesButtonBg/Text` for circular icon badges and secondary pills, and `composerToggleActiveBg/Text` for selected rows and active pills. Keep primary text and muted descriptions distinct with `toolJobsPrimaryText` and `toolJobsMutedText`.
 - Do not fill both a selected row and its nested icon badge with the same active tint. Give the badge its own contrasting shell/secondary surface so the menu retains visible layers.
 - Reuse `getActionPopoverThemeStyle()` from `src/components/ActionPopover/actionPopoverTheme.ts` for composer popovers and command menus. Its shared `--cloud-*` palette keeps light/dark custom-theme updates consistent; keep dimensions and interaction semantics specific to each menu.
-- Preserve keyboard selection, focus-visible rings, dismissal, scrolling, disabled states, and reduced-motion support. A style unification is not an excuse to replace these behaviors or make every modal share the same size.
+- Preserve keyboard selection, visible focus indicators, dismissal, scrolling, disabled states, and reduced-motion support. A style unification is not an excuse to replace these behaviors or make every modal share the same size.
 
 ### Theme-Aware Switches
 
@@ -119,21 +110,26 @@ Use the agent options popover (`src/components/ActionPopover/ActionPopover.tsx`,
 
 ### Custom Theme Integration
 
-When a UI surface is part of the main app experience, make it theme-aware unless there is a strong reason not to.
+Always wire component colors to the custom theme engine. Color choices should follow the active theme in both light and dark modes, including hover, focus, selection, disabled, and feedback states.
 
 - Use `useCustomChatTheme()` and `useHtmlDarkMode()` from `src/components/ThemeManager/themeConfig.ts`.
 - Use `getThemeModeColor(pair, isDarkMode)` to resolve light/dark values.
-- Apply theme values only when the custom theme is enabled; keep existing Tailwind classes as the disabled-theme fallback.
+- When custom theming is enabled, use existing semantic keys or CSS variables resolved from them; prefer an existing pastel/soft variant when it fits. Fixed Tailwind colors or literals may serve as defaults only when custom theming is disabled.
 - Prefer small inline `style` objects for theme-derived colors. Keep layout, spacing, radius, motion, and accessibility classes in Tailwind.
 - If a shared component wraps a native input/control and blocks color application, add a narrow `style?: React.CSSProperties` passthrough rather than duplicating the component.
 - Theme surfaces broadly, not just one accent: modal backdrop, modal body, sticky header/footer chrome, section cards, nested panels, primary/muted text, badges, inputs/textareas, icon controls, and selected/toggled states should all be considered.
-- Active/toggled states should usually borrow `composerToggleActive*` tokens. General pill or secondary actions can borrow `settingsCustomThemesButton*`. Primary apply/save actions can borrow `settingsCustomThemesPrimaryButton*` when using native buttons; if a shared `Button` does not support inline style, keep its default variant rather than widening the Button API unnecessarily.
+- Active/toggled states should usually borrow `composerToggleActive*` tokens. General pill or secondary actions can borrow `settingsCustomThemesButton*`. Primary apply/save actions can borrow `settingsCustomThemesPrimaryButton*`. Use the shared control’s theme support or a narrow style/CSS-variable hook rather than leaving a fixed palette in the custom-themed path.
 - Do not hard-code theme-specific colors into new classes when a custom theme token already exists.
 - When a surface needs a calmer, lighter or translucent variant of a token, derive it at render time with `modulateColor` from `src/components/ThemeManager/colorModulation.ts` (saturation multiplier, lightness offset, alpha, mix) rather than adding a token. Keep one spec object per surface so the derivations are tuned in one place; `src/components/ChatMessage/toolCardPalette.ts` is the reference. Keep derived accents few: one or two hues plus neutrals, never a rainbow.
 
+### Scrollbars
+
+- Always use the shared custom `thin-scrollbar` style from `src/index.css` for scrollable app UI. Put the class on the element that actually scrolls, not its wrapper, and keep native wheel, touch, keyboard, and thumb dragging behavior.
+- Keep the track transparent by default so the pane surface shows through instead of a platform-colored gutter. Use the existing `--thin-scrollbar-*` theme variables; for lists like the Explorer that need a visible thumb at rest, reuse the pane’s muted and primary text tokens for the resting and hover colors. Check thumb contrast against the track or pane in both light and dark themes.
+
 ### Exceptions
 
-- Focus-visible rings are required for keyboard accessibility.
+- A visible keyboard focus indicator is required. For text fields, the contrasting fill is the indicator; for buttons and other controls, keep the focus-visible ring.
 - A subtle border can be used for selected/destructive/error states if fill alone is not enough.
 - Special visual modes, such as heatmaps, may use gradients when the gradient directly communicates the mode.
 - Existing component-specific theme overrides should be preserved unless the task explicitly asks to redesign them.
@@ -144,7 +140,7 @@ When a UI surface is part of the main app experience, make it theme-aware unless
 - Do not replace existing text labels with icons if the action is ambiguous or appears in a menu/list context.
 - Prefer semantic buttons with `type='button'` unless the button intentionally submits a form.
 - Preserve custom theme hooks and component-specific theme overrides where they already exist.
-- For newly redesigned or newly touched chrome/modal/editor components, check whether custom theme hooks should be added before finishing the change.
+- Before finishing a new or updated component, verify that it reacts to custom theme changes and stays readable in default and custom light and dark modes.
 - If older source examples still contain heavy borders or shadows, treat this document as the newer design direction for new or redesigned UI.
 
 

@@ -1,10 +1,10 @@
 import { hydrateSnapshotEvent } from '../../services/snapshotPayloadClient'
-import 'boxicons'
-import 'boxicons/css/boxicons.min.css'
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { AgentRunCard } from '../RunningAgentsFloatingButton/AgentRunCard'
+import { motion, useReducedMotion } from 'framer-motion'
+import { X } from 'lucide-react'
+import { AgentRunCard, useAgentCardTheme } from '../RunningAgentsFloatingButton/AgentRunCard'
 import { AgentTranscriptRows } from '../RunningAgentsFloatingButton/AgentTranscriptRows'
 import type { PreviewRow } from '../RunningAgentsFloatingButton/agentPreviewContent'
 import { subagentPreviewRows } from './subagentPreviewRows'
@@ -14,8 +14,8 @@ import type { SubagentRunRow } from '../../../../../shared/types'
 import { useSubagentByToolCall } from '../../hooks/useQueries'
 import { isHostClient } from '../../platform/clientCapabilities'
 import { buildLocalApiUrl } from '../../utils/api'
-import { Button } from '../Button/button'
-import { getThemeModeColor, useCustomChatTheme, useHtmlDarkMode } from '../ThemeManager/themeConfig'
+import { motionState, useMotionPreferences } from '../motion'
+import { useHtmlDarkMode } from '../ThemeManager/themeConfig'
 import {
   TOOL_NAME_ERROR_CLASS,
   TOOL_NAME_RUNNING_CLASS,
@@ -75,8 +75,8 @@ export const SubagentToolName: React.FC<{
   return <span className={className}>{name || 'tool'}</span>
 }
 
-export function SubagentRunView({ run, index = 0, total = 1, live }: {
-  run: SubagentRunRow; index?: number; total?: number; live?: SubagentLiveState
+export function SubagentRunView({ run, index = 0, total = 1, live, mutedTextColor }: {
+  run: SubagentRunRow; index?: number; total?: number; live?: SubagentLiveState; mutedTextColor?: string
 }) {
   const status = asKnownStatus(run.status)
   const active = status === 'running'
@@ -87,7 +87,7 @@ export function SubagentRunView({ run, index = 0, total = 1, live }: {
   if (live?.text) tail.blocks.push({ type: 'text', index: tail.blocks.length, content: live.text })
   return <AgentRunCard name={total > 1 ? `Subagent run ${index + 1}` : 'Subagent run'}
     identifier={run.handle ? `#${run.handle}` : undefined} detail={run.model_name} prompt={run.prompt}
-    status={{ active, hasError: status === 'error', label: STATUS_LABEL[status] }}>
+    status={{ active, hasError: status === 'error', label: STATUS_LABEL[status] }} mutedTextColor={mutedTextColor}>
     <ConversationLinkRootProvider conversationId={run.conversation_id}>
       <div className='min-w-0 px-1 pb-3'>
         <AgentTranscriptRows rows={rows} idPrefix={idPrefix} grouped />
@@ -100,10 +100,12 @@ export function SubagentRunView({ run, index = 0, total = 1, live }: {
   </AgentRunCard>
 }
 
-export function SubagentTranscript({ runs, live }: { runs: SubagentRunRow[]; live?: SubagentLiveState }) {
-  return <div className='space-y-3 p-3'>
+export function SubagentTranscript({ runs, live, mutedTextColor }: {
+  runs: SubagentRunRow[]; live?: SubagentLiveState; mutedTextColor?: string
+}) {
+  return <div className='space-y-3'>
     {runs.map((run, i) => <SubagentRunView key={run.id} run={run} index={i} total={runs.length}
-      live={run.id === live?.runId ? live : undefined} />)}
+      live={run.id === live?.runId ? live : undefined} mutedTextColor={mutedTextColor} />)}
   </div>
 }
 
@@ -288,114 +290,130 @@ export const SubagentTranscriptModal: React.FC<SubagentTranscriptModalProps> = (
   const runs = data?.runs ?? []
   const streamId = data?.streamId ?? null
   const anyRunning = runs.some(run => run.status === 'running')
+  const isOpen = Boolean(toolCallId)
   // Subscribe to the child stream only while a run is actually running (the hook
   // no-ops otherwise). Re-targets automatically when streamId changes on resume.
-  const live = useSubagentLiveStream(toolCallId, streamId, anyRunning && !!toolCallId)
-  const { theme: customTheme, enabled: customThemeEnabled } = useCustomChatTheme()
+  const live = useSubagentLiveStream(toolCallId, streamId, anyRunning && isOpen)
+  const { color } = useAgentCardTheme()
   const isDarkMode = useHtmlDarkMode()
-  if (!toolCallId) return null
+  const { reducedMotion, shellTransition } = useMotionPreferences(useReducedMotion())
+  const titleId = useId()
+  const closeRef = useRef<HTMLButtonElement>(null)
 
-  const pickThemeColor = (color: { light: string; dark: string }, fallback: string) =>
-    customThemeEnabled ? getThemeModeColor(color, isDarkMode) : fallback
-  const themeColors = {
-    backdrop: pickThemeColor(customTheme.colors.toolJobsModalBackdrop, 'rgba(0, 0, 0, 0.4)'),
-    surface: pickThemeColor(customTheme.colors.toolJobsModalBg, isDarkMode ? '#18181b' : '#fafafa'),
-    border: pickThemeColor(customTheme.colors.toolJobsModalBorder, isDarkMode ? '#404040' : '#e7e5e4'),
-    primaryText: pickThemeColor(customTheme.colors.toolJobsPrimaryText, isDarkMode ? '#f5f5f5' : '#292524'),
-    mutedText: pickThemeColor(customTheme.colors.toolJobsMutedText, isDarkMode ? '#a3a3a3' : '#78716c'),
-    errorBg: pickThemeColor(customTheme.colors.toolJobsErrorBg, isDarkMode ? 'rgba(127, 29, 29, 0.2)' : 'rgba(255, 241, 242, 0.85)'),
-    errorText: pickThemeColor(customTheme.colors.toolJobsErrorText, isDarkMode ? '#fda4af' : '#dc2626'),
-    liveBadgeBg: pickThemeColor(customTheme.colors.toolJobsLiveBadgeBg, isDarkMode ? 'rgba(6, 78, 59, 0.3)' : 'rgba(209, 250, 229, 1)'),
-    liveBadgeText: pickThemeColor(customTheme.colors.toolJobsLiveBadgeText, isDarkMode ? '#a7f3d0' : '#047857'),
-    buttonBg: pickThemeColor(customTheme.colors.settingsCustomThemesButtonBg, isDarkMode ? 'rgba(38, 38, 38, 0.8)' : '#ffffff'),
-    buttonBorder: pickThemeColor(customTheme.colors.settingsCustomThemesButtonBorder, isDarkMode ? '#525252' : '#d4d4d4'),
-    buttonText: pickThemeColor(customTheme.colors.settingsCustomThemesButtonText, isDarkMode ? '#e5e5e5' : '#404040'),
-  }
+  useEffect(() => {
+    if (!isOpen) return
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    closeRef.current?.focus({ preventScroll: true })
+    return () => { if (trigger?.isConnected) trigger.focus({ preventScroll: true }) }
+  }, [isOpen])
+
+  if (!isOpen) return null
+
+  const surface = color('settingsCustomThemesCardBg')
+  const closeBg = color('settingsCustomThemesButtonBg')
+  const primaryText = color('toolJobsPrimaryText')
+  const muted = color('toolJobsMutedText')
+  // The default light muted token is tuned for white; darken it slightly on tinted surfaces.
+  const mutedText = muted
+    ? isDarkMode ? muted : `color-mix(in srgb, ${muted}, ${primaryText} 15%)`
+    : isDarkMode ? 'var(--color-neutral-400)' : 'var(--color-neutral-600)'
+  const { initial, animate } = motionState(reducedMotion)
 
   return createPortal(
     <div
-      role='dialog'
-      aria-modal='true'
-      aria-label='Subagent transcript'
-      className='fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-6 backdrop-blur-[2px]'
-      style={customThemeEnabled ? { backgroundColor: themeColors.backdrop } : undefined}
-      onClick={onClose}
+      className='fixed inset-0 z-[1200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm sm:p-6'
+      style={{ backgroundColor: color('authModalBackdrop') }}
+      onClick={event => { if (event.target === event.currentTarget) onClose() }}
     >
-      <div
-        className='bg-neutral-50 dark:bg-zinc-900/70 backdrop-blur-xl border border-stone-200 dark:border-neutral-700 rounded-2xl flex flex-col max-h-[85vh] w-[90%] max-w-2xl'
-        style={
-          customThemeEnabled
-            ? {
-                backgroundColor: isDarkMode
-                  ? `color-mix(in srgb, ${themeColors.surface} 70%, transparent)`
-                  : themeColors.surface,
-                borderColor: themeColors.border,
-                backdropFilter: isDarkMode ? 'blur(24px)' : undefined,
-              }
-            : undefined
-        }
-        onClick={e => e.stopPropagation()}
+      <motion.div
+        role='dialog'
+        aria-modal='true'
+        aria-labelledby={titleId}
+        className='flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-[26px] bg-white/95 p-2 text-neutral-900 backdrop-blur-xl dark:bg-neutral-900/95 dark:text-neutral-50'
+        style={{
+          // Floor shell opacity so even very translucent theme cards stay legible over chat.
+          backgroundColor: surface ? `rgb(from ${surface} r g b / max(alpha, 0.94))` : undefined,
+          color: primaryText,
+          // Match the agents grid's fallback palette without overriding a saved run-card color.
+          '--agents-grid-idle-bg': color('settingsCustomThemesInnerCardBg'),
+          '--agents-grid-streaming-bg': color('composerToggleActiveBg'),
+        } as CSSProperties}
+        initial={initial}
+        animate={animate}
+        transition={shellTransition}
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          const dialog = event.currentTarget
+          // Portal children such as image previews own their keyboard interactions.
+          if (!dialog.contains(event.target as Node) || event.defaultPrevented) return
+          if (event.key === 'Escape') {
+            const describedBy = (event.target as HTMLElement).getAttribute('aria-describedby')
+            if (describedBy && document.getElementById(describedBy)?.role === 'tooltip') return
+            event.preventDefault()
+            event.stopPropagation()
+            onClose()
+          } else if (event.key === 'Tab') {
+            const controls = [...dialog.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, iframe, [tabindex]')]
+              .filter(control => control.tabIndex >= 0 && !control.matches(':disabled') && !control.closest('[inert]') && control.getClientRects().length > 0)
+            const first = controls[0]
+            const last = controls.at(-1)
+            if (event.shiftKey && event.target === first && last) { event.preventDefault(); last.focus() }
+            else if (!event.shiftKey && event.target === last && first) { event.preventDefault(); first.focus() }
+          }
+        }}
       >
-        <div
-          className='flex justify-between items-center px-5 py-4 border-b border-stone-200 dark:border-neutral-800 shrink-0'
-          style={customThemeEnabled ? { borderColor: themeColors.border } : undefined}
-        >
-          <h3
-            className='flex items-center gap-2 text-base font-semibold text-stone-800 dark:text-stone-100'
-            style={customThemeEnabled ? { color: themeColors.primaryText } : undefined}
-          >
-            Subagent Transcript{runs.length > 1 ? ` (${runs.length})` : ''}
+        <header className='flex shrink-0 items-center justify-between gap-3 px-3 pb-2 pt-1'>
+          <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1'>
+            <h2 id={titleId} className='text-base font-semibold sm:text-lg'>
+              Subagent transcript{runs.length > 1 ? ` (${runs.length})` : ''}
+            </h2>
             {anyRunning && (
               <span
-                className='inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400'
-                style={customThemeEnabled ? { backgroundColor: themeColors.liveBadgeBg, color: themeColors.liveBadgeText } : undefined}
+                className='inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200'
+                style={{ backgroundColor: color('toolJobsLiveBadgeBg'), color: color('toolJobsLiveBadgeText') }}
               >
-                <span className='h-1.5 w-1.5 rounded-full bg-current animate-pulse' aria-hidden='true' />
+                <span className='h-1.5 w-1.5 rounded-full bg-current motion-safe:animate-pulse' aria-hidden='true' />
                 Live
               </span>
             )}
-          </h3>
-          <Button
-            variant='outline2'
-            size='small'
+          </div>
+          <button
+            ref={closeRef}
+            type='button'
             onClick={onClose}
             aria-label='Close subagent transcript'
-            title='Close'
-            style={customThemeEnabled ? { backgroundColor: themeColors.buttonBg, borderColor: themeColors.buttonBorder, color: themeColors.buttonText } : undefined}
+            title='Close subagent transcript'
+            className={`flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 items-center justify-center rounded-full text-stone-700 transition-[background-color,scale] duration-[var(--ygg-motion-duration-fast)] motion-safe:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current dark:text-neutral-200 ${closeBg
+              ? 'bg-[var(--subagent-close-bg)] hover:bg-[color-mix(in_srgb,var(--subagent-close-bg)_90%,currentColor)]'
+              : 'bg-stone-100 hover:bg-stone-200 dark:bg-neutral-800 dark:hover:bg-neutral-700'}`}
+            style={{ '--subagent-close-bg': closeBg, color: color('settingsCustomThemesButtonText') } as CSSProperties}
           >
-            <i className='bx bx-x text-lg' aria-hidden='true'></i>
-          </Button>
-        </div>
+            <X size={18} strokeWidth={2.25} aria-hidden='true' />
+          </button>
+        </header>
 
-        <div className='overflow-y-auto flex-1 thin-scrollbar'
-          style={customThemeEnabled ? { color: themeColors.primaryText } : undefined}>
+        <div role='region' aria-label='Transcript messages' tabIndex={0}
+          className='thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-2xl px-1 pb-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-current'
+          style={{ '--thin-scrollbar-thumb': mutedText, '--thin-scrollbar-thumb-hover': primaryText ?? 'currentColor' } as CSSProperties}>
           {isLoading && (
-            <div
-              className='px-5 py-4 text-xs text-stone-500 dark:text-stone-400'
-              style={customThemeEnabled ? { color: themeColors.mutedText } : undefined}
-            >
+            <div role='status' className='px-3 py-4 text-sm' style={{ color: mutedText }}>
               Loading transcript…
             </div>
           )}
           {!isLoading && isError && (
-            <div
-              className='px-5 py-4 text-xs text-red-600 dark:text-red-400'
-              style={customThemeEnabled ? { backgroundColor: themeColors.errorBg, color: themeColors.errorText } : undefined}
-            >
+            <div role='alert' className='rounded-2xl bg-rose-50 px-3 py-4 text-sm break-words text-rose-800 dark:bg-rose-950/50 dark:text-rose-200'
+              style={{ backgroundColor: color('toolJobsErrorBg'), color: color('toolJobsErrorText') }}>
               Failed to load transcript{error instanceof Error ? `: ${error.message}` : ''}
             </div>
           )}
           {!isLoading && !isError && runs.length === 0 && (
-            <div
-              className='px-5 py-4 text-xs text-stone-500 dark:text-stone-400'
-              style={customThemeEnabled ? { color: themeColors.mutedText } : undefined}
-            >
+            <div className='px-3 py-4 text-sm' style={{ color: mutedText }}>
               No subagent transcript found for this tool call.
             </div>
           )}
-          {!isLoading && !isError && runs.length > 0 && <SubagentTranscript runs={runs} live={live} />}
+          {!isLoading && !isError && runs.length > 0 && <SubagentTranscript runs={runs} live={live} mutedTextColor={mutedText} />}
         </div>
-      </div>
+      </motion.div>
     </div>,
     document.body
   )

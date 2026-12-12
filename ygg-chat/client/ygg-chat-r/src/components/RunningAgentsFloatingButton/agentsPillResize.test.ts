@@ -8,6 +8,13 @@ describe('agents pill resize geometry', () => {
     expect(resizeAgentsPillFromCorner({ width: 400, height: 400 }, -100, -50, space)).toEqual({ width: 500, height: 450 })
     expect(resizeAgentsPillFromCorner({ width: 400, height: 400 }, 30, 40, space)).toEqual({ width: 370, height: 360 })
   })
+  it('grows left/down from the titlebar, leaving room below the bottom-left handle', () => {
+    const belowBar = { ...space, right: 670, top: 44, growsDown: true }
+    const initial = { width: 420, height: 380 }
+    expect(resizeAgentsPillFromCorner(initial, -20, 50, belowBar)).toEqual({ width: 440, height: 430 })
+    expect(resizeAgentsPillFromCorner(initial, 8, -8, belowBar)).toEqual({ width: 412, height: 372 })
+    expect(resizeAgentsPillFromCorner(initial, -900, 900, belowBar)).toEqual({ width: 658, height: 744 })
+  })
   it('clamps to minimum dimensions and actual available anchor space', () => {
     expect(clampAgentsPillSize({ width: 1, height: 1 }, space)).toEqual({ width: 320, height: 240 })
     expect(clampAgentsPillSize({ width: 2000, height: 2000 }, space)).toEqual({ width: 1188, height: 788 })

@@ -152,8 +152,12 @@ export function ConversationToolbar({
               readOnly={saving}
               aria-invalid={Boolean(error)}
               aria-describedby={error || saving ? feedbackId : undefined}
-              className='h-11 min-w-0 flex-1 rounded-full bg-black/5 px-3 text-sm text-stone-900 outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 dark:bg-black/20 dark:text-stone-100 dark:focus-visible:ring-orange-400/70'
-              style={{ backgroundColor: color('settingsCustomThemesInnerCardBg'), color: color('toolJobsPrimaryText') }}
+              className='cloud-text-field h-11 min-w-0 flex-1 rounded-full px-3 text-sm outline-none'
+              style={{
+                '--cloud-field': color('settingsCustomThemesInnerCardBg') ?? (isDarkMode ? 'rgb(0 0 0 / 20%)' : 'rgb(0 0 0 / 5%)'),
+                '--cloud-active-bg': color('composerToggleActiveBg') ?? (isDarkMode ? 'rgb(249 115 22 / 15%)' : '#eff6ff'),
+                '--cloud-active-text': color('composerToggleActiveText') ?? (isDarkMode ? '#ffedd5' : '#1d4ed8'),
+              } as React.CSSProperties}
             />
             <button type='submit' className={controlClass} style={primaryStyle} disabled={saving || !draft.trim()} title='Save title (Enter)' aria-label='Save title'>
               <Check size={18} strokeWidth={2.25} aria-hidden='true' />

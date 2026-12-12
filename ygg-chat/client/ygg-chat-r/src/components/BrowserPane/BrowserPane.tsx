@@ -1,13 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import 'boxicons'
-import 'boxicons/css/boxicons.min.css'
+import { ArrowLeft, ArrowRight, CodeXml, Plus, RotateCw, X } from 'lucide-react'
 import {
   BROWSER_SETTINGS_CHANGE_EVENT,
   BrowserSettings,
   loadBrowserSettings,
 } from '../../helpers/browserSettingsStorage'
-import { Button } from '../Button/button'
-import { getDockTabIndicatorClasses, getDockTabKindLabel, getDockTabToneClasses } from '../dockTabStyles'
+import { WorkspaceDockTabs } from '../WorkspaceDockTabs'
 import type { MonacoPaneTabItem } from '../MonacoFileEditorPane/MonacoFileEditorPane'
 
 const BROWSER_SESSION_PARTITION = 'persist:ygg-browser'
@@ -466,191 +464,67 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   }, [activeBrowser, onUpdateTab])
 
   return (
-    <section className='relative flex h-full min-h-0 flex-col overflow-hidden rounded-b-2xl bg-white/70 shadow-lg backdrop-blur-sm dark:bg-neutral-950/60'>
-      <div className='flex items-center gap-2 border-b border-neutral-200 px-2 py-2 dark:border-neutral-800'>
-        <div className='flex min-w-0 flex-1 items-center gap-1 overflow-x-auto'>
-          {tabs.map(tab => {
-            const isActive = tab.id === activeTabId
-            const kindLabel = getDockTabKindLabel(tab.kind)
-
-            return (
-              <div
-                key={tab.id}
-                role='tab'
-                aria-selected={isActive}
-                tabIndex={0}
-                onClick={() => onSelectTab(tab.id)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    onSelectTab(tab.id)
-                  }
-                }}
-                className={`group flex min-w-0 max-w-[240px] cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition-colors ${getDockTabToneClasses(tab.kind, isActive)}`}
-                title={tab.title || tab.label}
-              >
-                <div className='flex min-w-0 flex-1 items-center gap-2 text-left'>
-                  <span
-                    className={`h-2 w-2 flex-shrink-0 rounded-full ${getDockTabIndicatorClasses(tab.kind, tab.isDirty)}`}
-                  />
-                  <span className='truncate'>{tab.label}</span>
-                  {kindLabel ? <span className='text-[10px] opacity-70'>{kindLabel}</span> : null}
-                  {tab.isSaving ? <span className='text-[10px] opacity-70'>Saving…</span> : null}
-                </div>
-                <button
-                  type='button'
-                  onClick={event => {
-                    event.stopPropagation()
-                    onCloseTab(tab.id)
-                  }}
-                  className='rounded p-0.5 text-neutral-400 transition-colors hover:bg-neutral-200 hover:text-neutral-700 dark:hover:bg-neutral-700 dark:hover:text-neutral-100'
-                  aria-label={`Close ${tab.label}`}
-                  title='Close tab'
-                >
-                  <i className='bx bx-x text-sm' />
-                </button>
-              </div>
-            )
-          })}
-        </div>
-        {tabToolbar ? <div className='flex shrink-0 items-center gap-2 pl-2'>{tabToolbar}</div> : null}
-      </div>
-
-      <header className='flex flex-col gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800'>
-        <div className='flex items-center justify-between gap-3'>
-          <div className='min-w-0 flex-1'>
-            <div className='flex items-center gap-2'>
-              <strong className='truncate text-sm font-semibold text-neutral-800 dark:text-neutral-100'>
-                {activeBrowser
-                  ? deriveBrowserTitle(activeBrowser.title, activeBrowser.currentUrl || activeBrowser.requestedUrl)
-                  : 'Browser'}
-              </strong>
-              <span
-                className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                  activeBrowser?.isLoading
-                    ? 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200'
-                    : 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
-                }`}
-              >
-                {statusLabel}
-              </span>
-            </div>
-            <div
-              className='mt-0.5 truncate text-[11px] text-neutral-500 dark:text-neutral-400'
-              title={activeBrowser?.currentUrl || activeBrowser?.requestedUrl || ''}
-            >
-              {activeBrowser?.currentUrl || activeBrowser?.requestedUrl || 'No page loaded'}
-            </div>
+    <section aria-label='Browser dock' className='workspace-dock-pane relative flex h-full min-h-0 flex-col overflow-hidden rounded-b-2xl'>
+      <WorkspaceDockTabs {...{ tabs, activeTabId, onSelectTab, onCloseTab }} toolbar={tabToolbar} />
+      <header className='flex shrink-0 flex-col gap-2 p-3'>
+        <div className='flex items-center justify-between gap-2'>
+          <div className='flex min-w-0 flex-1 flex-wrap items-center gap-1.5'>
+            <strong className='min-w-0 max-w-full truncate text-sm font-semibold'>
+              {activeBrowser
+                ? deriveBrowserTitle(activeBrowser.title, activeBrowser.currentUrl || activeBrowser.requestedUrl)
+                : 'Browser'}
+            </strong>
+            <span className='workspace-badge' data-tone={activeBrowser?.isLoading ? 'active' : undefined}>{statusLabel}</span>
           </div>
-
-          <div className='flex flex-wrap items-center gap-2'>
-            {guestDevToolsEnabled ? (
-              <Button
-                variant='outline2'
-                size='circle'
-                rounded='full'
-                className='h-8 w-8 p-0'
-                onClick={() => void handleOpenDevTools()}
-                aria-label='Open DevTools'
-                title='Open DevTools'
-              >
-                <i className='bx bx-code-alt text-lg' aria-hidden='true' />
-              </Button>
-            ) : null}
-            <Button
-              variant='outline2'
-              size='circle'
-              rounded='full'
-              className='h-8 w-8 p-0'
-              onClick={onOpenNewTab}
-              aria-label='Open new tab'
-              title='Open new tab'
-            >
-              <i className='bx bx-plus text-lg' aria-hidden='true' />
-            </Button>
-            <Button
-              variant='outline2'
-              size='circle'
-              rounded='full'
-              className='h-8 w-8 p-0'
-              onClick={onClose}
-              aria-label='Close browser tab'
-              title='Close browser tab'
-            >
-              <i className='bx bx-x text-lg' aria-hidden='true' />
-            </Button>
+          <div className='flex shrink-0 items-center gap-1'>
+            {guestDevToolsEnabled && (
+              <button type='button' className='workspace-control' onClick={() => void handleOpenDevTools()} aria-label='Open DevTools' title='Open DevTools'>
+                <CodeXml size={18} strokeWidth={2.25} aria-hidden='true' />
+              </button>
+            )}
+            <button type='button' className='workspace-control' onClick={onOpenNewTab} aria-label='Open new tab' title='Open new tab'>
+              <Plus size={18} strokeWidth={2.25} aria-hidden='true' />
+            </button>
+            <button type='button' className='workspace-control' onClick={onClose} aria-label='Close browser tab' title='Close browser tab'>
+              <X size={18} strokeWidth={2.25} aria-hidden='true' />
+            </button>
           </div>
         </div>
 
-        <form className='flex flex-wrap items-center gap-2' onSubmit={handleSubmitAddress}>
-          <Button
-            variant='outline2'
-            size='circle'
-            rounded='full'
-            className='h-8 w-8 p-0'
-            onClick={handleBack}
-            disabled={!activeBrowser?.canGoBack}
-            type='button'
-            aria-label='Back'
-            title='Back'
-          >
-            <i className='bx bx-left-arrow-alt text-lg' aria-hidden='true' />
-          </Button>
-          <Button
-            variant='outline2'
-            size='circle'
-            rounded='full'
-            className='h-8 w-8 p-0'
-            onClick={handleForward}
-            disabled={!activeBrowser?.canGoForward}
-            type='button'
-            aria-label='Forward'
-            title='Forward'
-          >
-            <i className='bx bx-right-arrow-alt text-lg' aria-hidden='true' />
-          </Button>
-          <Button
-            variant='outline2'
-            size='circle'
-            rounded='full'
-            className='h-8 w-8 p-0'
-            onClick={handleReload}
-            disabled={!activeBrowser}
-            type='button'
-            aria-label='Reload page'
-            title='Reload page'
-          >
-            <i className='bx bx-refresh text-lg' aria-hidden='true' />
-          </Button>
-          <div className='min-w-[220px] flex-1'>
+        <form className='flex flex-wrap items-center gap-1.5' onSubmit={handleSubmitAddress}>
+          <div className='flex shrink-0 items-center gap-1'>
+            <button type='button' className='workspace-control' onClick={handleBack} disabled={!activeBrowser?.canGoBack} aria-label='Back' title='Back'>
+              <ArrowLeft size={18} strokeWidth={2.25} aria-hidden='true' />
+            </button>
+            <button type='button' className='workspace-control' onClick={handleForward} disabled={!activeBrowser?.canGoForward} aria-label='Forward' title='Forward'>
+              <ArrowRight size={18} strokeWidth={2.25} aria-hidden='true' />
+            </button>
+            <button type='button' className='workspace-control' onClick={handleReload} disabled={!activeBrowser} aria-label='Reload page' title='Reload page'>
+              <RotateCw size={18} strokeWidth={2.25} aria-hidden='true' />
+            </button>
+          </div>
+          <div className='workspace-field workspace-text-field flex min-w-0 flex-[1_1_10rem] items-center gap-1 rounded-full'>
             <input
               type='text'
               value={addressValue}
               onChange={event => setAddressValue(event.target.value)}
               placeholder='Enter a URL'
-              className='w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 shadow-sm outline-none transition-colors focus:border-amber-300 focus:ring-2 focus:ring-amber-200 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-amber-500/60 dark:focus:ring-amber-500/20'
+              aria-label='Address'
+              title={activeBrowser?.currentUrl || activeBrowser?.requestedUrl || undefined}
+              className='h-11 w-full min-w-0 rounded-full bg-transparent pl-3 pr-1 text-sm'
               spellCheck={false}
               autoCapitalize='off'
               autoCorrect='off'
             />
+            <button type='submit' className='workspace-control' disabled={!activeBrowser} aria-label='Go' title='Go'>
+              <ArrowRight size={18} strokeWidth={2.25} aria-hidden='true' />
+            </button>
           </div>
-          <Button
-            variant='outline2'
-            size='circle'
-            rounded='full'
-            className='h-8 w-8 p-0'
-            type='submit'
-            disabled={!activeBrowser}
-            aria-label='Go'
-            title='Go'
-          >
-            <i className='bx bx-right-arrow-alt text-lg' aria-hidden='true' />
-          </Button>
         </form>
       </header>
 
       {activeBrowser?.lastError ? (
-        <div className='border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-200'>
+        <div className='workspace-feedback mx-3 mb-2 rounded-xl px-3 py-2 text-xs' data-tone='error'>
           {activeBrowser.lastError}
         </div>
       ) : null}

@@ -37,8 +37,7 @@
 .action-cloud-fields { display: flex; flex-direction: column; }
 .action-cloud-directory { padding: 6px 0; }
 .action-cloud-directory > label { color: var(--cloud-muted); font-size: 14px; }
-.action-cloud-path { display: flex; align-items: center; height: 36px; border-radius: 999px; background: var(--cloud-field); padding: 4px 5px 4px 0; margin-top: 6px; }
-.action-cloud-path:focus-within { outline: 2px solid #6097ff; outline-offset: 2px; }
+.action-cloud-path { display: flex; align-items: center; height: 36px; border-radius: 999px; padding: 4px 5px 4px 0; margin-top: 6px; }
 .action-cloud-path input { width: 100%; min-width: 0; padding: 8px 12px; border: 0; outline: none; background: transparent; font-size: 13px; text-overflow: ellipsis; }
 .action-cloud-folder { display: grid; place-items: center; width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%; background: var(--cloud-button); }
 .action-cloud-folder + .action-cloud-folder { margin-left: 4px; }

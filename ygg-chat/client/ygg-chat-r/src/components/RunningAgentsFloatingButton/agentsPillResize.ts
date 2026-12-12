@@ -1,6 +1,6 @@
 import type { AgentsPillSize } from '../../features/ui/runningAgentsUiSlice'
 
-export interface PillSpace { right: number; bottom: number; top?: number }
+export interface PillSpace { right: number; bottom: number; top?: number; growsDown?: boolean }
 
 export function getAgentsPillLimits(space: PillSpace): AgentsPillSize {
   return {
@@ -17,7 +17,7 @@ export function clampAgentsPillSize(size: AgentsPillSize, space: PillSpace): Age
   }
 }
 
-/** Bottom/right stay anchored: moving the top-left handle left/up grows the shell. */
+/** The left handle sits opposite the fixed edge: bottom for titlebar, top for floating. */
 export function resizeAgentsPillFromCorner(start: AgentsPillSize, dx: number, dy: number, space: PillSpace): AgentsPillSize {
-  return clampAgentsPillSize({ width: start.width - dx, height: start.height - dy }, space)
+  return clampAgentsPillSize({ width: start.width - dx, height: start.height + (space.growsDown ? dy : -dy) }, space)
 }

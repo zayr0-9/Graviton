@@ -3,7 +3,7 @@ import { useAppDispatch, useAppSelector } from '../../hooks/redux'
 import { runningAgentsUiActions, type AgentsPillSize } from '../../features/ui/runningAgentsUiSlice'
 import { clampAgentsPillSize, getAgentsPillLimits, resizeAgentsPillFromCorner, type PillSpace } from './agentsPillResize'
 
-export function useAgentsPillResize(expanded: boolean, anchorKey: string, enabled = true) {
+export function useAgentsPillResize(expanded: boolean, anchorKey: string, enabled = true, growsDown = false) {
   const dispatch = useAppDispatch()
   const preferred = useAppSelector(state => state.runningAgentsUi.expandedSize)
   const shellRef = useRef<HTMLDivElement>(null)
@@ -28,10 +28,11 @@ export function useAgentsPillResize(expanded: boolean, anchorKey: string, enable
     const bottom = parseFloat(style.bottom)
     spaceRef.current = {
       right: window.innerWidth - (Number.isFinite(right) ? right : 16),
-      bottom: window.innerHeight - (Number.isFinite(bottom) ? bottom : 16),
-      top: parseFloat(style.getPropertyValue('--titlebar-height')) || 0,
+      bottom: growsDown ? window.innerHeight : window.innerHeight - (Number.isFinite(bottom) ? bottom : 16),
+      top: parseFloat(growsDown ? style.top : style.getPropertyValue('--titlebar-height')) || 0,
+      growsDown,
     }
-  }, [])
+  }, [growsDown])
 
   const cancelDrag = useCallback(() => {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)

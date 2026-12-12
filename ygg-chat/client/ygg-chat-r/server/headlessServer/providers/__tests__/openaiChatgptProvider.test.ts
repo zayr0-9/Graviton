@@ -48,7 +48,8 @@ describe('OpenAiChatgptProvider', () => {
     ['gpt-5.5', undefined],
     ['gpt-6.1-sol', 'priority'],
     ['gpt-6.1-sol', undefined],
-  ] as const)('sends only the requested service tier for %s (%s)', async (modelName, serviceTier) => {
+    ['gpt-6.3-astra', undefined],
+  ] as const)('sends the selected model and only the requested service tier for %s (%s)', async (modelName, serviceTier) => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       status: 200,
@@ -70,11 +71,13 @@ describe('OpenAiChatgptProvider', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce()
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+    expect(body.model).toBe(modelName)
     if (serviceTier) expect(body.service_tier).toBe('priority')
     else expect(body).not.toHaveProperty('service_tier')
   })
 
   it.each([
+    ['GPT-6.3 Astra', 'max'],
     ['GPT-6.2 Sol', 'max'],
     ['gpt-6-luna', 'max'],
     ['gpt-5.5', 'xhigh'],
@@ -148,7 +151,7 @@ describe('OpenAiChatgptProvider', () => {
     expect(normalizeOpenAIChatGPTModel('  OpenAIChatGPT/GPT-6.1 Sol Future  ')).toBe('gpt-6.1-sol-future')
   })
 
-  it.each(['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-5.6-terra'])(
+  it.each(['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-5.6-terra'])(
     'enables Responses Lite transport for %s',
     async modelName => {
       process.env.OPENAI_CHATGPT_ACCESS_TOKEN =
@@ -167,9 +170,9 @@ describe('OpenAiChatgptProvider', () => {
         expect(headers.get('session-id')).toBe(body.prompt_cache_key)
         expect(headers.get('thread-id')).toBe(body.prompt_cache_key)
         expect(headers.get('x-session-affinity')).toBe(body.prompt_cache_key)
-        expect(headers.get('version')).toBe('0.169.0')
+        expect(headers.get('version')).toBe('0.177.1')
         expect(headers.get('originator')).toBe('codex_cli_rs')
-        expect(headers.get('user-agent')).toBe(`codex_cli_rs/0.169.0 (${process.platform}; ${process.arch}) Graviton`)
+        expect(headers.get('user-agent')).toBe(`codex_cli_rs/0.177.1 (${process.platform}; ${process.arch}) Graviton`)
         expect(body.input[0]).toEqual({
           type: 'additional_tools',
           role: 'developer',
@@ -345,8 +348,8 @@ describe('OpenAiChatgptProvider', () => {
       expect(headers.get('x-client-request-id')).toBe(body.prompt_cache_key)
       expect(headers.get('session-id')).toBe(body.prompt_cache_key)
       expect(headers.get('thread-id')).toBe(body.prompt_cache_key)
-      expect(headers.get('user-agent')).toBe(`codex_cli_rs/0.169.0 (${process.platform}; ${process.arch}) Graviton`)
-      expect(headers.get('version')).toBe('0.169.0')
+      expect(headers.get('user-agent')).toBe(`codex_cli_rs/0.177.1 (${process.platform}; ${process.arch}) Graviton`)
+      expect(headers.get('version')).toBe('0.177.1')
       expect(body.service_tier).toBeUndefined()
       expect(body.include).toEqual(['reasoning.encrypted_content', 'web_search_call.action.sources'])
       expect(body.tools).toEqual(expect.arrayContaining([{ type: 'web_search' }, { type: 'image_generation' }]))

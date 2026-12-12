@@ -25,6 +25,7 @@ import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client
 import ReactDOM from 'react-dom/client'
 import { Provider } from 'react-redux'
 import App from './App'
+import { ButtonTooltips } from './components/Button/ButtonTooltips'
 import { AuthProvider } from './contexts/AuthContext'
 import './index.css'
 import { applyAppFontSettings, FONT_SETTINGS_CHANGE_EVENT, FONT_SETTINGS_STORAGE_KEY } from './helpers/fontSettingsStorage'
@@ -210,6 +211,7 @@ root.render(
     <Provider store={store}>
       <AuthProvider>
         <App />
+        <ButtonTooltips />
       </AuthProvider>
     </Provider>
     <ReactQueryDevtools initialIsOpen={false} />

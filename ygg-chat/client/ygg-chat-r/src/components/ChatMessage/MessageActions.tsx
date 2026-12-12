@@ -238,7 +238,7 @@ export const MessageActions: React.FC<MessageActionsProps> = ({
             <div
               role='group'
               aria-label='Copy selection'
-              className='grid grid-cols-2 gap-px'
+              className='grid grid-cols-2 gap-px not-last:mb-1'
               style={colors ? {
                 '--selection-copy-bg': getThemeModeColor(colors.settingsCustomThemesButtonBg, isDarkMode),
                 '--selection-copy-text': getThemeModeColor(colors.settingsCustomThemesButtonText, isDarkMode),

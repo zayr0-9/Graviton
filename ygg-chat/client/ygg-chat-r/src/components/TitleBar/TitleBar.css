@@ -35,7 +35,7 @@
 .titlebar-drag-region {
   -webkit-app-region: drag;
   flex: 1;
-  min-width: 0;
+  min-width: 76px;
   height: 100%;
   display: flex;
   align-items: center;
@@ -46,6 +46,7 @@
 /* macOS keeps the native traffic lights; reserve their hit area. */
 .titlebar-mac .titlebar-drag-region {
   padding-left: 82px;
+  min-width: 146px;
 }
 
 .titlebar-mac .titlebar-controls {
@@ -70,7 +71,7 @@
   align-items: center;
   gap: 6px;
   height: 100%;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   min-width: 0;
   padding-right: 8px;
 }
@@ -139,37 +140,32 @@
   padding-right: 10px;
 }
 
-.cwd-pill {
-  position: relative;
-  flex: 1 1 256px;
+.titlebar-agents-slot {
+  anchor-name: --agents-trigger;
+  display: flex;
   min-width: 0;
-  max-width: 256px;
-  margin-right: 2px;
+  height: 100%;
+  align-items: center;
 }
 
-.cwd-pill:disabled {
-  cursor: default;
-  opacity: 0.8;
+.titlebar-agents-slot:empty {
+  display: none;
 }
 
-.cwd-pill-text {
-  display: inline-block;
-  min-width: max-content;
-  transform: translateX(0);
-  will-change: transform;
+.titlebar-agents-slot > button {
+  width: 86px;
+  height: 28px;
+  min-width: 0;
+  --resize-ease: ease-in-out;
 }
 
-.titlebar-pill-mono {
-  font-family: monospace;
+.titlebar-agents-slot > button[data-count] {
+  width: 112px;
 }
 
-.titlebar-pill-empty {
-  font-style: italic;
-  opacity: 1;
-}
-
-.cwd-pill:hover .cwd-pill-text-scroll {
-  animation: cwd-hover-scroll 2.2s ease-in-out infinite alternate;
+.titlebar-agents-slot > button[data-notice] {
+  width: 304px;
+  height: 34px;
 }
 
 .titlebar-control-button {
@@ -265,21 +261,6 @@
   height: 14px;
 }
 
-/* Tailwind-like breakpoints for CWD pill sizing */
-@media (min-width: 640px) {
-  .cwd-pill {
-    flex-basis: 236px;
-    max-width: 236px;
-  }
-}
-
-@media (min-width: 768px) {
-  .cwd-pill {
-    flex-basis: 300px;
-    max-width: 300px;
-  }
-}
-
 @media (max-width: 980px) {
   .titlebar-project-name {
     max-width: 160px;
@@ -298,33 +279,12 @@
     padding-left: 78px;
   }
 
-  .titlebar-mac .titlebar-remote-pill,
-  .titlebar-linux .titlebar-remote-pill {
+  .titlebar-remote-pill {
     display: none;
   }
 
   .titlebar-linux .titlebar-controls {
     padding-right: 8px;
-  }
-}
-
-/* Collapse sooner on very small windows so window controls stay visible */
-@media (max-width: 520px) {
-  .cwd-pill {
-    flex-basis: 208px;
-    max-width: 208px;
-    padding-left: 8px !important;
-    padding-right: 8px !important;
-  }
-}
-
-@media (max-width: 430px) {
-  .cwd-pill {
-    flex-basis: 64px;
-    max-width: 64px;
-    margin-right: 0 !important;
-    padding-left: 7px !important;
-    padding-right: 7px !important;
   }
 }
 
@@ -360,21 +320,6 @@ body.has-titlebar .app-content {
   }
   to {
     transform: rotate(360deg);
-  }
-}
-
-@keyframes cwd-hover-scroll {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(-28px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cwd-pill:hover .cwd-pill-text-scroll {
-    animation: none;
   }
 }
 

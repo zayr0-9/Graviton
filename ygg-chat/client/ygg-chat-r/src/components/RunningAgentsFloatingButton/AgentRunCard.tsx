@@ -39,12 +39,14 @@ interface AgentRunCardProps {
   children: ReactNode
   className?: string
   style?: CSSProperties
+  mutedTextColor?: string
 }
 
 /** Shared presentation; each owner supplies its own run identity, actions and transcript source. */
 export function AgentRunCard({ name, identifier, status, detail, detailTitle, prompt, forkKey, onOpen,
-  leading, actions, children, className = '', style }: AgentRunCardProps) {
-  const { mutedStyle, cardStyle, statusDotStyle } = useAgentCardTheme()
+  leading, actions, children, className = '', style, mutedTextColor }: AgentRunCardProps) {
+  const { mutedStyle: themeMutedStyle, cardStyle, statusDotStyle } = useAgentCardTheme()
+  const mutedStyle = mutedTextColor ? { color: mutedTextColor } : themeMutedStyle
   const label = identifier ? `${name} · ${identifier}` : name
   const title = <>
     <span className='min-w-0 flex-1 truncate text-sm font-semibold' title={name}>{name}</span>

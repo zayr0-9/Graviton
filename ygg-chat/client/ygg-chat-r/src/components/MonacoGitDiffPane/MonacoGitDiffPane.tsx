@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { DiffEditor, Editor } from '@monaco-editor/react'
 import type * as MonacoEditor from 'monaco-editor'
-import { Button } from '../Button/button'
+import { X } from 'lucide-react'
 import { ensureMonacoLspBootstrap } from '../Monaco/MonacoLspBootstrap'
-import { getDockTabIndicatorClasses, getDockTabKindLabel, getDockTabToneClasses } from '../dockTabStyles'
+import { WorkspaceDockTabs } from '../WorkspaceDockTabs'
 import type { MonacoPaneTabItem } from '../MonacoFileEditorPane/MonacoFileEditorPane'
 
 const DIFF_THEME_LIGHT = 'ygg-git-diff-light'
@@ -191,7 +191,7 @@ export const MonacoGitDiffPane: React.FC<MonacoGitDiffPaneProps> = ({
   }, [filePath, message, patch, preferPatch, theme])
 
   return (
-    <section className='relative flex h-full min-h-0 flex-col overflow-hidden rounded-b-2xl bg-white/70 shadow-lg  backdrop-blur-sm dark:bg-neutral-950/60'>
+    <section aria-label='Git diff dock' className='workspace-dock-pane relative flex h-full min-h-0 flex-col overflow-hidden rounded-b-2xl'>
       <style>{`
         .ygg-git-patch-line-added-light { background: #d8f5dd; }
         .ygg-git-patch-line-removed-light { background: #ffe1e3; }
@@ -206,66 +206,15 @@ export const MonacoGitDiffPane: React.FC<MonacoGitDiffPaneProps> = ({
           margin-left: 4px;
         }
       `}</style>
-      <div className='flex items-center gap-2 border-b border-neutral-200 px-2 py-2 dark:border-neutral-800'>
-        <div className='flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden thin-scrollbar'>
-          {tabs.map(tab => {
-            const isActive = tab.id === activeTabId
-            const kindLabel = getDockTabKindLabel(tab.kind)
+      <WorkspaceDockTabs {...{ tabs, activeTabId, onSelectTab, onCloseTab }} toolbar={tabToolbar} />
 
-            return (
-              <div
-                key={tab.id}
-                role='tab'
-                aria-selected={isActive}
-                tabIndex={0}
-                onClick={() => onSelectTab(tab.id)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    onSelectTab(tab.id)
-                  }
-                }}
-                className={`group flex w-[240px] min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition-colors ${getDockTabToneClasses(tab.kind, isActive)}`}
-                title={tab.title || tab.label}
-              >
-                <div className='flex min-w-0 flex-1 items-center gap-2 text-left'>
-                  <span
-                    className={`h-2 w-2 flex-shrink-0 rounded-full ${getDockTabIndicatorClasses(tab.kind, tab.isDirty)}`}
-                  />
-                  <span className='truncate'>{tab.label}</span>
-                  {kindLabel ? <span className='shrink-0 whitespace-nowrap text-[10px] opacity-70'>{kindLabel}</span> : null}
-                  {tab.isSaving ? <span className='shrink-0 whitespace-nowrap text-[10px] opacity-70'>Saving…</span> : null}
-                </div>
-                <button
-                  type='button'
-                  onClick={event => {
-                    event.stopPropagation()
-                    onCloseTab(tab.id)
-                  }}
-                  className='shrink-0 rounded p-0.5 text-neutral-400 transition-colors hover:bg-neutral-200 hover:text-neutral-700 dark:hover:bg-neutral-700 dark:hover:text-neutral-100'
-                  aria-label={`Close ${tab.label}`}
-                  title='Close tab'
-                >
-                  <i className='bx bx-x text-sm' />
-                </button>
-              </div>
-            )
-          })}
-        </div>
-        {tabToolbar ? <div className='flex shrink-0 items-center gap-2 pl-2'>{tabToolbar}</div> : null}
-      </div>
-
-      <header className='flex items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800'>
-        <div className='min-w-0 flex-1'>
-          <div className='flex items-center gap-2'>
-            <strong className='truncate text-sm font-semibold text-neutral-800 dark:text-neutral-100'>
-              {activeTitle}
-            </strong>
-            <span className='rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:border-sky-500/40 dark:bg-sky-500/10 dark:text-sky-200'>
-              Git Diff
-            </span>
+      <header className='flex shrink-0 flex-wrap items-center justify-between gap-2 p-3'>
+        <div className='min-w-[9rem] flex-1'>
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <strong className='max-w-full truncate text-sm font-semibold'>{activeTitle}</strong>
+            <span className='workspace-badge'>Git diff</span>
           </div>
-          <div className='mt-0.5 flex items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400'>
+          <div className='workspace-muted mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]'>
             <span>{language}</span>
             <span aria-hidden='true'>•</span>
             <span>{originalLabel}</span>
@@ -273,36 +222,31 @@ export const MonacoGitDiffPane: React.FC<MonacoGitDiffPaneProps> = ({
             <span>{modifiedLabel}</span>
           </div>
           {filePath ? (
-            <div className='mt-1 truncate text-[11px] text-neutral-500 dark:text-neutral-400' title={filePath}>
+            <div className='workspace-muted mt-1 truncate text-[11px]' title={filePath}>
               {getFileName(filePath)}
             </div>
           ) : null}
         </div>
 
-        <div className='flex items-center gap-2'>
+        <div className='flex shrink-0 items-center gap-1'>
           {!preferPatch && (
-            <Button
-              variant='outline2'
-              size='small'
-              onClick={() => setRenderSideBySide(current => !current)}
-              aria-label='Toggle diff layout'
-            >
+            <button type='button' className='workspace-action' onClick={() => setRenderSideBySide(current => !current)} aria-label='Toggle diff layout'>
               {renderSideBySide ? 'Inline' : 'Side by side'}
-            </Button>
+            </button>
           )}
           {onOpenFile && filePath && (
-            <Button variant='outline2' size='small' onClick={onOpenFile} aria-label='Open file from diff'>
+            <button type='button' className='workspace-action' onClick={onOpenFile} aria-label='Open file from diff'>
               Open file
-            </Button>
+            </button>
           )}
-          <Button variant='outline2' size='small' onClick={onClose} aria-label='Close diff viewer'>
-            Close
-          </Button>
+          <button type='button' className='workspace-control' onClick={onClose} aria-label='Close diff viewer' title='Close diff viewer'>
+            <X size={18} strokeWidth={2.25} aria-hidden='true' />
+          </button>
         </div>
       </header>
 
       {error ? (
-        <div className='border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-200'>
+        <div className='workspace-feedback mx-3 mb-2 rounded-xl px-3 py-2 text-xs' data-tone='error'>
           {error}
         </div>
       ) : null}

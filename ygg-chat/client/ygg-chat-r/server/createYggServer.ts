@@ -14,6 +14,7 @@ import type { Express } from 'express'
 import { app as expressApp, startLocalServer, stopLocalServer } from './localServer.js'
 import type { YggHostCapabilities } from './hostCapabilities.js'
 import { assertHeadlessPromptsAvailable } from './headlessServer/services/headlessSystemPrompt.js'
+import { ensureProviderModelsFile } from './providerModelRegistry.js'
 import type { YggServerConfig } from './serverConfig.js'
 import { configureServerHost, resetServerHost } from './serverHost.js'
 
@@ -37,6 +38,11 @@ export async function createYggServer(
     // Fail at startup — not at first chat request — when the operation-mode
     // prompt assets cannot be resolved on this host.
     assertHeadlessPromptsAvailable()
+
+    // Model overrides are optional; an unusable file must not block startup.
+    await ensureProviderModelsFile(config.dataDir).catch(() => {
+      console.warn('[YggServer] Could not initialize the provider model overrides file; continuing startup.')
+    })
 
     const result = await startLocalServer({
       preferredPort: config.preferredPort,

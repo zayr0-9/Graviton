@@ -157,14 +157,12 @@ export const store = configureStore({
 toolJobManager.onWatchCompletion(event => {
   const streamId = adoptWatchContinuation(event, hasGenerationReader)
   if (streamId) void store.dispatch(resumeInFlightStreams({ conversationId: event.conversationId, streamId }))
+  // Deliver delegated results to the originating chat without a separate pill alert.
+  if (event.kind === 'claude_bridge' || event.kind === 'subagent') return
   store.dispatch(uiActions.notificationAdded({
     id: `watch:${event.handle}`,
     kind: 'watch_completed',
-    title: event.kind === 'claude_bridge'
-      ? event.state === 'triggered' ? 'Claude result ready' : 'Claude job failed'
-      : event.kind === 'subagent'
-        ? event.state === 'triggered' ? 'Subagent result ready' : 'Subagent failed'
-        : event.state === 'triggered' ? 'Watch triggered' : event.state === 'timed_out' ? 'Watch timed out' : 'Watch failed',
+    title: event.state === 'triggered' ? 'Watch triggered' : event.state === 'timed_out' ? 'Watch timed out' : 'Watch failed',
     description: event.delivery === 'failed'
       ? 'Could not deliver the completion to this branch. Click to open it and continue manually.'
       : event.delivery ? 'Completion submitted to the originating branch. Click to open it.'
