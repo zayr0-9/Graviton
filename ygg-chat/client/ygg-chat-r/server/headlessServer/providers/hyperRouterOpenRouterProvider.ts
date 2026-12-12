@@ -64,7 +64,7 @@ function toBaseModel(raw: any): BaseModel | null {
 /** OpenRouter's public catalog, limited to text-output models that accept tool calls. */
 export async function fetchOpenRouterByokModels(): Promise<BaseModel[]> {
   if (catalogCache && Date.now() - catalogCache.fetchedAt < CATALOG_TTL_MS) return catalogCache.models
-  const response = await fetch(OPENROUTER_MODELS_URL, { headers: { Accept: 'application/json' } })
+  const response = await fetch(OPENROUTER_MODELS_URL, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) })
   if (!response.ok) throw new Error(`OpenRouter model catalog request failed: HTTP ${response.status}`)
   const payload = (await response.json()) as { data?: unknown[] }
   const models = (Array.isArray(payload?.data) ? payload.data : [])
@@ -119,7 +119,7 @@ export class HyperRouterOpenRouterProvider implements HeadlessProvider {
 
     const provider = new OpenRouterProvider({
       apiKey,
-      ...(input.think ? { reasoning: { enabled: true } } : {}),
+      ...(input.think !== undefined ? { reasoning: { enabled: input.think } } : {}),
       ...(typeof input.temperature === 'number' ? { callOptions: { temperature: input.temperature } } : {}),
     })
     // Graviton history can mix models and providers; stored thinking text is not a

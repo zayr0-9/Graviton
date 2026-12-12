@@ -98,7 +98,7 @@ export function RightBarFileExplorer({
       </div>
 
       <div className='flex shrink-0 items-center gap-1.5' role='search' aria-label='Workspace files'>
-        <div className='explorer-search flex h-10 min-w-0 flex-1 items-center rounded-full pl-3 pr-1'>
+        <div className='explorer-search workspace-text-field flex h-10 min-w-0 flex-1 items-center rounded-full pl-3 pr-1'>
           <Search className='explorer-muted shrink-0' {...controlIcon} size={16} />
           <div className={`t-clear relative flex min-w-0 flex-1 items-center overflow-hidden ${clearing && !query ? 'is-clearing' : ''}`}>
             <input
@@ -164,7 +164,7 @@ export function RightBarFileExplorer({
             <div key={width} className={`explorer-skeleton-bar h-4 rounded-full ${width}`} />
           ))}
         </div>
-        <div className='t-skel-content overflow-y-auto overscroll-contain px-0.5 pb-0.5' aria-busy={loading} inert={showSkeleton}>
+        <div className='t-skel-content thin-scrollbar overflow-y-auto overscroll-contain px-0.5 pb-0.5' aria-busy={loading} inert={showSkeleton}>
           {Boolean(error) && (
             <p role='alert' className='explorer-error mb-1 rounded-xl px-2.5 py-2 text-xs wrap-anywhere'>
               {error instanceof Error ? error.message : isSearch ? 'Failed to search files' : 'Failed to load files'}
@@ -197,9 +197,9 @@ export function RightBarFileExplorer({
                         <ChevronRight className='explorer-chevron shrink-0' size={14} aria-hidden='true' />
                       </button>
                     ) : (
-                      <div className='explorer-entry flex min-h-9 min-w-0 flex-1 items-center gap-2 px-2.5 py-1 text-[13px]' title={file.path}>
+                      <button type='button' className='explorer-entry flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-1 text-left text-[13px]' title={file.path} onClick={() => onOpenFile(file)}>
                         {name}
-                      </div>
+                      </button>
                     )}
                     {(!file.isDirectory || onInsertPath) && (
                       <div className='explorer-row-actions flex shrink-0 items-center gap-0.5 rounded-full p-0.5'>

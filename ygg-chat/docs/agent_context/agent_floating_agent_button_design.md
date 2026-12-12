@@ -107,7 +107,8 @@ Top row:
 
 Shell:
 
-- Fixed-position app-shell control, currently mounted around bottom-right.
+- Electron: `TitleBar` registers a no-drag slot with `AgentsHeaderProvider`. The single app-shell controller portals the launcher there (28px tall; completion notices widen to 304px and stay within 34px). The panel and compact permission prompts open below the bar, outside its stacking context. A narrow Electron window still uses the titlebar; without it, retain the phone header or bottom-right fallback.
+- `store.ts` adopts watch continuations before filtering out `subagent` and `claude_bridge` alerts. Their results still reach the conversation. Ordinary watchers and branch replies still notify.
 - Rounded shell: `rounded-[28px]`.
 - Disabled-theme fallback: `bg-white/75`, `dark:bg-yBlack-900/75`, `backdrop-blur-2xl`.
 - The existing shell retains a border/drop shadow, not a shared requirement for new UI.
@@ -192,9 +193,9 @@ The run viewer and request previews share Heimdall's `isHeimdallScaffoldingMessa
 
 ## Expanded size (renderer-session only)
 
-Expanded grid and transcript modes share a top-left corner resize handle; the bottom-right anchor stays fixed. `useAgentsPillResize.ts` owns transient pointer capture and animation-frame geometry, while `features/ui/runningAgentsUiSlice.ts` stores the preferred total expanded width/height only on release or keyboard resize. No localStorage/Query/disk persistence. Collapse/reopen and fullscreen-homepage unmount/remount preserve size; renderer restart, sign-out, or reset clears it.
+Expanded grid and transcript modes share a bottom-left resize handle for the titlebar dropdown (top-right stays fixed), or a top-left handle for the bottom-right floating fallback. `useAgentsPillResize.ts` owns transient pointer capture and animation-frame geometry, while `features/ui/runningAgentsUiSlice.ts` stores the preferred total expanded width/height only on release or keyboard resize. No localStorage/Query/disk persistence. Collapse/reopen and fullscreen-homepage unmount/remount preserve size; renderer restart, sign-out, or reset clears it.
 
-Drag left/up to grow, right/down to shrink. Arrow keys resize by 8px, Shift+arrows by 32px; Home or double-click restores automatic sizing. Pointer cancellation restores the prior preference. Viewport/anchor changes clamp the rendered size while preserving the preferred dimensions for a later larger window. The transcript flex-fills the available body. The CSS width/height transition is disabled during active dragging.
+Drag left/down to grow the dropdown, left/up to grow the floating fallback. Arrow keys resize by 8px, Shift+arrows by 32px; Home or double-click restores automatic sizing. Pointer cancellation restores the prior preference. Viewport/anchor changes clamp the rendered size while preserving the preferred dimensions for a later larger window. The transcript flex-fills the available body. The CSS width/height transition is disabled during active dragging.
 
 Validation includes `agentsPillResize.test.ts` (geometry and session state), the renderer suite, and Electron build. Manual checks: drag while streaming, release outside the handle, pointer cancellation, viewport shrinking/restoration, grid/transcript switch, collapse/reopen/remount, keyboard/reset, and theme/reduced-motion behavior.
 
@@ -274,7 +275,7 @@ The mode is picked from the Grid settings gear in the header (left of Group step
 
 ## Quiet phone header presentation
 
-`HtmlToolsShell` still owns one agents controller. `AgentsHeaderProvider` holds only ephemeral DOM targets; `ConversationToolbar` registers launcher/notice slots outside its rename branch when both the primary pane is compact and the viewport is a phone. The owner portals an icon/count and the current completion notice there. The phone header stays visible; no target (new chat/non-chat/desktop) retains the floating fallback.
+`HtmlToolsShell` still owns one agents controller. `AgentsHeaderProvider` holds only ephemeral DOM targets; `ConversationToolbar` registers launcher/notice slots outside its rename branch when both the primary pane is compact and the viewport is a phone. The owner portals an icon/count and the current completion notice there. The phone header stays visible; without either a phone header or an Electron titlebar target the floating fallback remains.
 
 Compact mode keeps controller state and uses the existing expanded content in a viewport-bounded dialog, disabling `useAgentsPillResize` through its enabled argument rather than conditionally calling hooks. Desktop dimensions are neither applied nor written. The shell remains mounted; Close/Escape restore focus to the launcher or Add. Completion notices remain actionable through the same openNotification path and existing timers, with no second notification owner. New compact-shell motion uses the approved transitions.dev modal timing; desktop pill resize motion remains unchanged.
 

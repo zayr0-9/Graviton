@@ -3,8 +3,8 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
-import { Button } from '../Button/button'
-import { getDockTabIndicatorClasses, getDockTabKindLabel, getDockTabToneClasses } from '../dockTabStyles'
+import { Eraser, RotateCcw, X } from 'lucide-react'
+import { WorkspaceDockTabs } from '../WorkspaceDockTabs'
 import type { MonacoPaneTabItem } from '../MonacoFileEditorPane/MonacoFileEditorPane'
 
 interface XtermTerminalPaneProps {
@@ -254,96 +254,35 @@ export const XtermTerminalPane: React.FC<XtermTerminalPaneProps> = ({
   }, [activeTabId, tabId])
 
   return (
-    <section className='relative flex h-full min-h-0 flex-col overflow-hidden rounded-b-2xl bg-white/70 shadow-lg backdrop-blur-sm dark:bg-neutral-950/60'>
-      <div className='flex items-center gap-2 border-b border-neutral-200 px-2 py-2 dark:border-neutral-800'>
-        <div className='flex min-w-0 flex-1 items-center gap-1 overflow-x-auto'>
-          {tabs.map(tab => {
-            const isActive = tab.id === activeTabId
-            const kindLabel = getDockTabKindLabel(tab.kind)
-
-            return (
-              <div
-                key={tab.id}
-                role='tab'
-                aria-selected={isActive}
-                tabIndex={0}
-                onClick={() => onSelectTab(tab.id)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    onSelectTab(tab.id)
-                  }
-                }}
-                className={`group flex min-w-0 max-w-[240px] cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition-colors ${getDockTabToneClasses(tab.kind, isActive)}`}
-                title={tab.title || tab.label}
-              >
-                <div className='flex min-w-0 flex-1 items-center gap-2 text-left'>
-                  <span
-                    className={`h-2 w-2 flex-shrink-0 rounded-full ${getDockTabIndicatorClasses(tab.kind, tab.isDirty)}`}
-                  />
-                  <span className='truncate'>{tab.label}</span>
-                  {kindLabel ? <span className='text-[10px] opacity-70'>{kindLabel}</span> : null}
-                  {tab.isSaving ? <span className='text-[10px] opacity-70'>Saving…</span> : null}
-                </div>
-                <button
-                  type='button'
-                  onClick={event => {
-                    event.stopPropagation()
-                    onCloseTab(tab.id)
-                  }}
-                  className='rounded p-0.5 text-neutral-400 transition-colors hover:bg-neutral-200 hover:text-neutral-700 dark:hover:bg-neutral-700 dark:hover:text-neutral-100'
-                  aria-label={`Close ${tab.label}`}
-                  title='Close tab'
-                >
-                  <i className='bx bx-x text-sm' />
-                </button>
-              </div>
-            )
-          })}
-        </div>
-        {tabToolbar ? <div className='flex shrink-0 items-center gap-2 pl-2'>{tabToolbar}</div> : null}
-      </div>
-
-      <header className='flex items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800'>
+    <section aria-label='Terminal dock' className='workspace-dock-pane relative flex h-full min-h-0 flex-col overflow-hidden rounded-b-2xl'>
+      <WorkspaceDockTabs {...{ tabs, activeTabId, onSelectTab, onCloseTab }} toolbar={tabToolbar} />
+      <header className='flex shrink-0 items-center justify-between gap-2 p-3'>
         <div className='min-w-0 flex-1'>
-          <div className='flex items-center gap-2'>
-            <strong className='truncate text-sm font-semibold text-neutral-800 dark:text-neutral-100'>{title}</strong>
-            <span
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                status === 'open'
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
-                  : status === 'error'
-                    ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200'
-                    : 'border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-500/40 dark:bg-violet-500/10 dark:text-violet-200'
-              }`}
-            >
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <strong className='min-w-0 max-w-full truncate text-sm font-semibold'>{title}</strong>
+            <span className='workspace-badge' data-tone={status === 'error' ? 'error' : status === 'open' ? 'active' : undefined}>
               {statusLabel}
             </span>
           </div>
-          <div className='mt-0.5 flex items-center gap-2 truncate text-[11px] text-neutral-500 dark:text-neutral-400'>
-            <span className='truncate' title={cwd}>
-              {cwd || 'No working directory'}
-            </span>
-            <span aria-hidden='true'>•</span>
-            <span>{shell || 'shell'}</span>
+          <div className='workspace-muted mt-0.5 truncate text-xs' title={[cwd, shell].filter(Boolean).join(' • ')}>
+            {cwd || 'No working directory'} <span aria-hidden='true'>•</span> {shell || 'shell'}
           </div>
         </div>
-
-        <div className='flex items-center gap-2'>
-          <Button variant='outline2' size='small' onClick={onRestart}>
-            Restart
-          </Button>
-          <Button variant='outline2' size='small' onClick={onClear} disabled={history.length === 0}>
-            Clear
-          </Button>
-          <Button variant='outline2' size='small' onClick={onClose} aria-label='Close terminal'>
-            Close
-          </Button>
+        <div className='flex shrink-0 items-center gap-1'>
+          <button type='button' className='workspace-control' onClick={onRestart} aria-label='Restart terminal' title='Restart terminal'>
+            <RotateCcw size={18} strokeWidth={2.25} aria-hidden='true' />
+          </button>
+          <button type='button' className='workspace-control' onClick={onClear} disabled={history.length === 0} aria-label='Clear terminal buffer' title='Clear terminal buffer'>
+            <Eraser size={18} strokeWidth={2.25} aria-hidden='true' />
+          </button>
+          <button type='button' className='workspace-control' onClick={onClose} aria-label='Close terminal' title='Close terminal'>
+            <X size={18} strokeWidth={2.25} aria-hidden='true' />
+          </button>
         </div>
       </header>
 
       {error ? (
-        <div className='border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-200'>
+        <div className='workspace-feedback mx-3 mb-2 rounded-xl px-3 py-2 text-xs' data-tone='error'>
           {error}
         </div>
       ) : null}
@@ -352,7 +291,7 @@ export const XtermTerminalPane: React.FC<XtermTerminalPaneProps> = ({
         <div ref={containerRef} className='h-full w-full px-2 py-2' />
 
         {status !== 'open' ? (
-          <div className='pointer-events-none absolute right-4 top-4 rounded-full border border-neutral-200/80 bg-white/85 px-3 py-1 text-[11px] font-medium text-neutral-600 shadow-sm backdrop-blur-sm dark:border-neutral-700 dark:bg-neutral-900/80 dark:text-neutral-200'>
+          <div className='workspace-badge pointer-events-none absolute right-4 top-4'>
             {status === 'launching'
               ? 'Starting shell…'
               : status === 'error'

@@ -178,7 +178,7 @@ const RightBarShell = () => {
   )
   if (!isMobile) return workspace
   return <>
-    <button type='button' className='fixed right-3 top-3 z-40 rounded-full bg-white/90 px-3 py-2 text-sm dark:bg-neutral-800' aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}>Workspace</button>
+    <button type='button' className='fixed right-3 top-[calc(var(--titlebar-height,0px)+0.75rem)] z-40 rounded-full bg-white/90 px-3 py-2 text-sm dark:bg-neutral-800' aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}>Workspace</button>
     <dialog ref={workspaceDialog} className='fixed inset-0 m-0 h-[100dvh] max-h-none w-screen max-w-none border-0 bg-white p-0 text-inherit dark:bg-neutral-950' aria-label='Workspace' onCancel={() => setMobileOpen(false)} onClose={() => setMobileOpen(false)}>
       <div className='flex h-full min-h-0 flex-col' style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <button type='button' className='min-h-11 self-end px-4 py-3' onClick={() => setMobileOpen(false)}>Close workspace</button>

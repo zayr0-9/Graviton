@@ -27,16 +27,10 @@
   background: var(--cloud-surface);
 }
 
-.search-list-input input {
-  background: var(--cloud-field);
-  color: var(--cloud-text);
-}
-
-.search-list-input input:hover {
+.search-list-input input:hover:not(:focus) {
   background: var(--search-hover-bg, var(--cloud-field));
 }
 
-.search-list-input input::placeholder,
 .search-list-muted {
   color: var(--cloud-muted);
 }

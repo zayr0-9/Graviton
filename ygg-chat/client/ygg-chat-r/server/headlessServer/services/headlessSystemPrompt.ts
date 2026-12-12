@@ -122,6 +122,14 @@ export function getHeadlessOperationModePrompt(_operationMode?: HeadlessOperatio
   return defaultOperationModesPrompt
 }
 
+/** Claude owns its base prompt. Share the model priorities, not Graviton's mode or tool-loop instructions. */
+export function getDelegationPriorities(): string {
+  const prompt = getHeadlessOperationModePrompt()
+  const start = prompt.indexOf('#### Subagent model priorities')
+  const end = prompt.indexOf('#### Claude bridge and coordination', start)
+  return start >= 0 && end > start ? prompt.slice(start, end).trim() : ''
+}
+
 export function getHeadlessSubagentModePrompt(): string {
   defaultSubagentModePrompt ??= readPromptFile(DEFAULT_SUBAGENT_MODE_PROMPT_RELATIVE_PATH)
   return defaultSubagentModePrompt

@@ -1,6 +1,6 @@
 # Provider models
 
-Open **Settings → Provider models → Open model overrides** in Graviton. This creates the optional JSON file if it doesn’t exist and opens it in your default editor. Save your edits, then click **Reload models**. Connected browsers can reload the same catalog; edit the file on the machine running the Graviton host.
+Graviton creates an empty model overrides file at host startup if it’s missing, without overwriting existing edits. Open **Settings → Provider models → Open model overrides** to edit it in your default editor. This also recreates the file if you deleted it since startup. Save your edits, then click **Reload models**. Connected browsers can reload the same catalog; edit the file on the machine running the Graviton host.
 
 The file is `<host data directory>/.ygg/provider-models.json`. The desktop host uses Electron’s user-data directory; the standalone host uses `YGG_DATA_DIR`. The bundled catalog is [providerModels.defaults.json](../client/ygg-chat-r/server/providerModels.defaults.json). Don’t edit the app bundle: your file holds only overrides, so untouched models still receive catalog updates.
 

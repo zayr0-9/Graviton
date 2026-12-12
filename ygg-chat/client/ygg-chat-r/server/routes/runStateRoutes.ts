@@ -345,6 +345,16 @@ export function registerRunStateRoutes(app: Express, deps: RunStateRoutesDeps): 
 
   app.get('/api/conversations/:conversationId/subagents', (req, res) => {
     try {
+      // The unfiltered Heimdall route includes transcripts. Never fall back to it for an invalid branch.
+      const lineageId = req.query.lineageId
+      if (lineageId !== undefined) {
+        if (typeof lineageId !== 'string' || !lineageId.trim()) {
+          res.status(400).json({ error: 'A single non-empty lineageId is required' })
+          return
+        }
+        res.json({ runs: statements.getBranchSubagentSummaries.all(req.params.conversationId, lineageId) })
+        return
+      }
       res.json({ runs: getSubagentRunRepo().listByConversation(req.params.conversationId) })
     } catch (error) {
       console.error('[LocalServer] Error fetching conversation subagents:', error)

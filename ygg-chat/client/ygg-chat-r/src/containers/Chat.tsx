@@ -28,6 +28,8 @@ import { useCompactComposer, usePermissionPane } from '../components/ChatPane/Qu
 import { RunToolPermission, useRunToolPermission } from '../components/ToolPermissionDialog/RunToolPermission'
 import { CompactComposerMenu, type ComposerMenuPage } from '../components/ChatPane/CompactComposerMenu'
 import { ComposerControlSlot } from '../components/ChatPane/ComposerControlSlot'
+import { SubagentTimeline } from '../components/ChatPane/SubagentTimeline'
+import { useBranchSubagents } from '../hooks/useBranchSubagents'
 import '../components/ChatPane/quietComposer.css'
 import { ConversationToolbar } from '../components/ChatPane/ConversationToolbar'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -70,7 +72,7 @@ import { ListPlus, ClipboardCheck, ClipboardPaste, CodeXml, MessageSquare, Plus,
 import { useConversationRunStatistics } from '../hooks/useConversationRunStatistics'
 import { deriveRunStatistics, placeRunFooters, interleaveRunFooters, type RunStatisticsFooterData } from '../features/chats/runStatistics'
 import { RunStatisticsFooter } from '../components/ChatMessage/RunStatisticsFooter'
-import { isWatcherCompletionMessage, WatcherCompletionNotice } from '../components/ChatMessage/WatcherCompletionNotice'
+import { isSuccessfulSubagentNotice, isWatcherCompletionMessage, WatcherCompletionNotice } from '../components/ChatMessage/WatcherCompletionNotice'
 import { ImageAttachmentNotice, isImageAttachmentInfoMessage } from '../components/ChatMessage/ImageAttachmentNotice'
 import { prepareImageFiles, waitForImagePreparation } from '../features/chats/imagePreparation'
 import { hasAcceptedImageAttachments } from '../features/chats/acceptedImageAttachments'
@@ -206,6 +208,7 @@ import { generateStreamId, isStreamMessageAlreadyRendered } from '../features/ch
 import { recordSentMessage } from '../components/ChatPane/sentMessageHistory'
 import { getComposerSubmissionAvailability } from '../components/ChatPane/composerSubmission'
 import { ComposerSurface } from '../components/ChatPane/ComposerSurface'
+import { OpenAIUsagePanel } from '../components/ChatPane/OpenAIUsagePanel'
 import {
   convContextSet,
   Conversation,
@@ -376,6 +379,20 @@ type AddedIdeContext = {
   selectedText: string
 }
 
+// Keep polling and elapsed-time updates local to the composer row, not the virtualized chat.
+const BranchSubagentTimeline = React.memo(function BranchSubagentTimeline({
+  conversationId, lineageId, parentActive, tipId, ...props
+}: Omit<React.ComponentProps<typeof SubagentTimeline>, 'runs'> & {
+  conversationId: string
+  lineageId: string
+  parentActive: boolean
+  tipId?: string
+}) {
+  const runs = useBranchSubagents(conversationId, lineageId, parentActive, tipId)
+  if (!runs.length) return null
+  return <div className='mx-2 mt-2 mb-1'><SubagentTimeline {...props} runs={runs} /></div>
+})
+
 type StreamingThinkingIndicatorPlacement = 'message' | 'input-tab'
 
 // Identifies exactly the workspace announcement a send carried, so a later change is never
@@ -388,13 +405,6 @@ const COMPOSER_SLASH_COMMANDS = [
   'status-openai',
   'compact',
   'revise',
-  'bench on',
-  'bench off',
-  'bench status',
-  'bench export',
-  'bench reset',
-  'theme-demo on',
-  'theme-demo off',
 ]
 const DERIVED_RENDER_CACHE_LIMIT = 40
 const ACTION_POPOVER_SELECT_DROPDOWN_Z_INDEX = 100001
@@ -463,67 +473,6 @@ const getWorkspaceMutationBadgeClassName = (operation: WorkspaceMutationOperatio
     default:
       return 'border border-sky-500/20 bg-sky-500/10 text-sky-600 dark:text-sky-300'
   }
-}
-
-const clampUsagePercent = (value: number | null | undefined): number | null => {
-  if (value == null || !Number.isFinite(value)) return null
-  return Math.max(0, Math.min(100, value))
-}
-
-const formatUsagePercent = (value: number | null | undefined): string => {
-  const clamped = clampUsagePercent(value)
-  return clamped == null ? '—' : `${Math.round(clamped)}%`
-}
-
-const getUsageMeterFillClassName = (percent: number | null): string => {
-  if (percent == null) return 'bg-neutral-300/50 dark:bg-neutral-700/60'
-  if (percent >= 95) return 'bg-rose-500 dark:bg-rose-400'
-  if (percent >= 80) return 'bg-amber-500 dark:bg-amber-400'
-  return 'bg-blue-500 dark:bg-orange-400'
-}
-
-type OpenAIUsageMeterProps = {
-  label: string
-  usedPercent: number | null | undefined
-  resetAtIso?: string | null
-  note?: string
-}
-
-const OpenAIUsageMeter = ({ label, usedPercent, resetAtIso, note }: OpenAIUsageMeterProps) => {
-  const percent = clampUsagePercent(usedPercent)
-  const activeSegments = percent == null ? 0 : Math.ceil((percent / 100) * 14)
-  const fillClassName = getUsageMeterFillClassName(percent)
-
-  return (
-    <div className='rounded-2xl bg-white/45 px-3 py-3 backdrop-blur-xl dark:bg-black/20'>
-      <div className='flex items-center justify-between gap-3'>
-        <div className='min-w-0'>
-          <div className='text-xs font-semibold uppercase tracking-[0.16em] text-neutral-500 dark:text-neutral-400'>
-            {label}
-          </div>
-          {note && <div className='mt-0.5 truncate text-xs text-neutral-500/80 dark:text-neutral-500'>{note}</div>}
-        </div>
-        <div className='shrink-0 text-base font-semibold tabular-nums text-neutral-900 dark:text-neutral-100'>
-          {formatUsagePercent(percent)}
-        </div>
-      </div>
-      <div className='mt-2.5 grid grid-cols-[repeat(14,minmax(0,1fr))] gap-1' aria-label={`${label} usage ${formatUsagePercent(percent)}`}>
-        {Array.from({ length: 14 }).map((_, index) => (
-          <div
-            key={`${label}-usage-segment-${index}`}
-            className={`h-2 rounded-full transition-colors duration-300 ${
-              index < activeSegments ? fillClassName : 'bg-neutral-300/35 dark:bg-white/10'
-            }`}
-          />
-        ))}
-      </div>
-      {resetAtIso && (
-        <div className='mt-2 text-xs text-neutral-500 dark:text-neutral-400'>
-          Resets {new Date(resetAtIso).toLocaleString()}
-        </div>
-      )}
-    </div>
-  )
 }
 
 // const formatStreamDebugId = (value: unknown): string => {
@@ -2237,7 +2186,7 @@ function Chat() {
 
   // Keep persisted image-reference notices in the transcript alongside other automated rows.
   const renderableMessages = useMemo(() => {
-    return displayMessages.filter(msg => msg && msg.id != null && !isHiddenCompactionMessage(msg))
+    return displayMessages.filter(msg => msg && msg.id != null && !isHiddenCompactionMessage(msg) && !isSuccessfulSubagentNotice(msg))
   }, [displayMessages])
   // Claude turns keep their mode on the user row; show it like the other providers' mode rows.
   const claudeModeNotices = useMemo(() => claudeModeNoticesByMessageId(displayMessages.filter(Boolean)), [displayMessages])
@@ -3663,9 +3612,6 @@ function Chat() {
       : 'rgba(255, 255, 255, 0.8)'
   const chatProgressBarFillColor = customThemeEnabled
     ? getThemeModeColor(customTheme.colors.chatProgressBarFill, isDarkMode)
-    : undefined
-  const actionPopoverInputBorderColor = customThemeEnabled
-    ? getThemeModeColor(customTheme.colors.actionPopoverBorder, isDarkMode)
     : undefined
   const actionPopoverTriggerStyle: React.CSSProperties | undefined = customThemeEnabled
     ? {
@@ -6927,6 +6873,20 @@ function Chat() {
                   onCancel={() => dispatch(cancelPlanClarification(planClarificationRequest.streamId))}
                 />
               )}
+              {/* Keep the branch summary visible even when compact mode moves other panels into Activity. */}
+              {selection.status !== 'pending' && selection.status !== 'error' && currentConversationId != null &&
+                String(currentConversationId) === String(conversationIdFromUrl) && transcriptLineageId && (
+                  <BranchSubagentTimeline
+                    key={JSON.stringify([currentConversationId, transcriptLineageId])}
+                    conversationId={String(currentConversationId)}
+                    lineageId={transcriptLineageId}
+                    parentActive={streamLifecycleActive}
+                    tipId={selectedPath.at(-1)}
+                    onOpenTranscript={openSubagentTranscript}
+                    theme={customThemeEnabled ? customTheme : undefined}
+                    isDarkMode={isDarkMode}
+                  />
+                )}
               {/* Todo List / Modified Files Display */}
               <ComposerControlSlot compact={compactComposer} target={compactActivityTarget}>
               {showComposerSummaryPanels && (
@@ -7093,82 +7053,14 @@ function Chat() {
               )}
               </ComposerControlSlot>
               {showOpenAIUsagePanel && (
-                <div className='mx-2 mt-2 mb-1 rounded-[24px] bg-neutral-100/75 px-3 py-3 backdrop-blur-xl dark:bg-neutral-900/55'>
-                  <div className='flex items-start justify-between gap-3'>
-                    <div className='min-w-0'>
-                      <div className='text-xs font-semibold text-neutral-900 dark:text-neutral-100'>Codex usage</div>
-                      <div className='mt-0.5 text-[10px] text-neutral-500 dark:text-neutral-400'>
-                        {openAIUsageData?.planType ? `${openAIUsageData.planType} plan` : 'ChatGPT account limits'}
-                      </div>
-                    </div>
-                    <button
-                      type='button'
-                      className='inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/65 text-neutral-500 transition-all duration-200 hover:scale-105 hover:bg-white hover:text-neutral-900 active:scale-95 dark:bg-white/10 dark:text-neutral-400 dark:hover:bg-white/15 dark:hover:text-neutral-100'
-                      aria-label='Close OpenAI usage panel'
-                      onClick={() => setShowOpenAIUsagePanel(false)}
-                    >
-                      ×
-                    </button>
-                  </div>
-
-                  {openAIUsageLoading ? (
-                    <div className='mt-3 space-y-2'>
-                      {[0, 1].map(index => (
-                        <div key={`usage-loading-${index}`} className='rounded-2xl bg-white/45 px-3 py-2.5 dark:bg-black/20'>
-                          <div className='h-3 w-24 animate-pulse rounded-full bg-neutral-300/70 dark:bg-neutral-700/70' />
-                          <div className='mt-3 grid grid-cols-[repeat(14,minmax(0,1fr))] gap-1'>
-                            {Array.from({ length: 14 }).map((_, segmentIndex) => (
-                              <div
-                                key={`usage-loading-${index}-${segmentIndex}`}
-                                className='h-2 animate-pulse rounded-full bg-neutral-300/45 dark:bg-white/10'
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : openAIUsageError ? (
-                    <div className='mt-3 rounded-2xl bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300'>
-                      {openAIUsageError}
-                    </div>
-                  ) : openAIUsageData ? (
-                    <div className='mt-3 space-y-2'>
-                      <OpenAIUsageMeter
-                        label='Session'
-                        usedPercent={openAIUsageData.session.usedPercent}
-                        resetAtIso={openAIUsageData.session.resetAtIso}
-                        note='Primary Codex window'
-                      />
-                      <OpenAIUsageMeter
-                        label='Weekly'
-                        usedPercent={openAIUsageData.weekly.usedPercent}
-                        resetAtIso={openAIUsageData.weekly.resetAtIso}
-                        note='Secondary limit window'
-                      />
-                      {openAIUsageData.reviews.usedPercent != null && (
-                        <OpenAIUsageMeter
-                          label='Reviews'
-                          usedPercent={openAIUsageData.reviews.usedPercent}
-                          resetAtIso={openAIUsageData.reviews.resetAtIso}
-                          note='Code review allowance'
-                        />
-                      )}
-                      {openAIUsageData.credits && openAIUsageData.credits.balance != null && (
-                        <div className='flex items-center justify-between gap-3 rounded-2xl bg-white/45 px-3 py-2 text-xs text-neutral-700 dark:bg-black/20 dark:text-neutral-200'>
-                          <span className='text-neutral-500 dark:text-neutral-400'>Credits</span>
-                          <span className='font-semibold tabular-nums'>{openAIUsageData.credits.balance.toFixed(2)}</span>
-                        </div>
-                      )}
-                      <div className='text-[10px] text-neutral-500 dark:text-neutral-500'>
-                        Updated {new Date(openAIUsageData.fetchedAtIso).toLocaleTimeString()}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className='mt-3 rounded-2xl bg-white/45 px-3 py-2 text-xs text-neutral-600 dark:bg-black/20 dark:text-neutral-300'>
-                      No usage data available.
-                    </div>
-                  )}
-                </div>
+                <OpenAIUsagePanel
+                  data={openAIUsageData}
+                  loading={openAIUsageLoading}
+                  error={openAIUsageError}
+                  theme={customThemeEnabled ? customTheme : undefined}
+                  isDarkMode={isDarkMode}
+                  onClose={() => setShowOpenAIUsagePanel(false)}
+                />
               )}
 
               {(benchEnabled || benchStatusMessage) && (
@@ -7444,7 +7336,7 @@ function Chat() {
                           {isHostClient && conversationIdFromUrl && (
                             <div className='action-cloud-directory'>
                               <label htmlFor='action-cloud-cwd'>Working directory</label>
-                              <div className='action-cloud-path' style={actionPopoverInputBorderColor ? { outline: `1px solid ${actionPopoverInputBorderColor}` } : undefined}>
+                              <div className='action-cloud-path cloud-text-field'>
                                 <input
                                   id='action-cloud-cwd'
                                   type='text'

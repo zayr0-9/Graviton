@@ -32,6 +32,7 @@ import { useSelectedModel } from '../../hooks/useQueries'
 import { Button } from '../Button/button'
 import { ChatErrorBubble } from '../ChatErrorBubble/ChatErrorBubble'
 import { ChatMessage } from '../ChatMessage/ChatMessage'
+import { isSuccessfulSubagentNotice } from '../ChatMessage/WatcherCompletionNotice'
 import { ChatComposerFrame } from '../ChatPane/ChatComposerFrame'
 import {
   ChatInputController,
@@ -161,7 +162,7 @@ export function ParallelChatPane({
     userScrolledRef.current = false
   }, [target.conversationId, target.messageId, target.path, target.lineageId])
 
-  const displayMessages = useMemo(() => selectDisplayMessagesFor(messages, path), [messages, path])
+  const displayMessages = useMemo(() => selectDisplayMessagesFor(messages, path).filter(message => !isSuccessfulSubagentNotice(message)), [messages, path])
   const conversationRuns = useConversationRunStatistics(String(target.conversationId))
   const footersByAnchor = useMemo(() => placeRunFooters(
     deriveRunStatistics(messages, path, conversationRuns, String(target.conversationId), lineageId),

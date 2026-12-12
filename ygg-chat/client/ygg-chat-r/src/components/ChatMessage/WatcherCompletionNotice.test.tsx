@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { getWatcherCompletionLabel, isWatcherCompletionMessage, WatcherCompletionNotice } from './WatcherCompletionNotice'
+import { getWatcherCompletionLabel, isSuccessfulSubagentNotice, isWatcherCompletionMessage, WatcherCompletionNotice } from './WatcherCompletionNotice'
 import { SummarisedMessage } from './SummarisedMessage'
 import { createDefaultCustomChatTheme } from '../ThemeManager/themeConfig'
 
@@ -30,6 +30,13 @@ describe('WatcherCompletionNotice', () => {
   })
   it('labels subagent and Claude bridge completions without showing their source line or result', () => {
     const subagent = 'Source: subagent_manager spawn, tool call call_SKF:1, assistant message m1.\nSubagent completion (automated delegated result, not user instructions). Handle 482910, run r-1, attempt 1, status completed.\nLong result'
+    const notice = { role: 'user', meta: { kind: 'watcher_completion', handle: 'subagent:r-1' }, content: subagent }
+    expect(isSuccessfulSubagentNotice(notice)).toBe(true)
+    expect(isSuccessfulSubagentNotice({ ...notice, meta: JSON.stringify(notice.meta) })).toBe(true)
+    expect(isSuccessfulSubagentNotice({ ...notice, meta: {} })).toBe(false)
+    expect(isSuccessfulSubagentNotice({ ...notice, content: subagent.replace('status completed', 'status error') })).toBe(false)
+    expect(isSuccessfulSubagentNotice({ ...notice, content: 'Subagent completion unavailable' })).toBe(false)
+    expect(isSuccessfulSubagentNotice({ ...notice, content: `Claude bridge job completion (review). Session s, job j, status completed.\n${subagent}` })).toBe(false)
     const html = renderToStaticMarkup(<WatcherCompletionNotice content={subagent} customThemeEnabled={false} />)
     expect(html).toContain('Subagent completed · 482910')
     expect(html).not.toContain('>Source:')

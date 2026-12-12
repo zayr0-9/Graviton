@@ -31,8 +31,8 @@
   ],
   "extraResources": [
     {
-      "from": "custom-tools/CUSTOM_TOOLS_GUIIDE.md",
-      "to": "custom-tools/CUSTOM_TOOLS_GUIIDE.md"
+      "from": "custom-tools/CUSTOM_TOOLS_GUIDE.md",
+      "to": "custom-tools/CUSTOM_TOOLS_GUIDE.md"
     },
     {
       "from": ".ygg/settings.local.json",

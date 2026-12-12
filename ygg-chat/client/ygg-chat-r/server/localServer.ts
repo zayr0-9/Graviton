@@ -1394,6 +1394,13 @@ function initializeLocalDatabase(dbPath: string) {
     getSubagentRunsByConversationId: db.prepare(
       'SELECT * FROM subagent_runs WHERE conversation_id = ? ORDER BY created_at ASC'
     ),
+    // The composer refreshes this while work is live. Never load transcripts or full prompt/result bodies here.
+    getBranchSubagentSummaries: db.prepare(`
+      SELECT id, conversation_id, lineage_id, parent_message_id, tool_call_id, substr(prompt, 1, 240) AS prompt,
+             provider, model_name, NULL AS system_prompt, status, NULL AS final_response, substr(error, 1, 240) AS error,
+             turns_used, tool_calls_used, handle, attempt, last_turn_at, created_at, updated_at
+      FROM subagent_runs WHERE conversation_id = ? AND lineage_id = ? ORDER BY created_at ASC, id ASC
+    `),
     getSubagentRunsByParentMessageId: db.prepare(
       'SELECT * FROM subagent_runs WHERE parent_message_id = ? ORDER BY created_at ASC'
     ),

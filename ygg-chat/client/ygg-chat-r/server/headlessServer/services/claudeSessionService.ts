@@ -16,7 +16,7 @@ import { claudeWorkspaceChangedError } from './claudeWorkspaceError.js'
 import type { MessageRepo } from '../persistence/messageRepo.js'
 import type { MessageSink } from './messageSink.js'
 import { OperationModeControl } from './operationModeControl.js'
-import { formatUserDisplayNamePrompt } from './headlessSystemPrompt.js'
+import { formatUserDisplayNamePrompt, getDelegationPriorities } from './headlessSystemPrompt.js'
 import type { OperationMode } from '../../../../../shared/operationModeToolPolicy.js'
 import type { ClarifyDecision, DecisionBroker, OperationModeUpgradeDecision, PermissionDecision } from './decisionBroker.js'
 import type { ChatHookSession } from './chatHookService.js'
@@ -380,6 +380,7 @@ export class ClaudeSessionService {
     nativeMcp?: () => HostClaudeMcpPreferences | null | undefined
     /** Trusted host opt-in; absent or unreadable blocks unmanaged hooks. */
     allowNativeHooks?: () => boolean
+    restrictWorkers?: () => boolean
     /** Keep a branch's CLI open between runs (warm sessions); absent or null starts a CLI per run. */
     warm?: ClaudeWarmConfig | null
     /** Graviton's own tools, served to Claude as the `graviton` MCP server; absent keeps them out. */
@@ -592,7 +593,10 @@ export class ClaudeSessionService {
     const liveSettings: ClaudeWarmSettings = { model: request.modelName, effort: selectedEffort ?? null, ultracode: request.claudeUltracode === true }
     const gravitonTools = this.deps.gravitonTools ?? null
     const availableGravitonTools = () => this.gravitonAvailable().filter(tool => tool.name !== 'revise_transcript' || input.reviseTranscript)
-    const systemPromptAppend = formatUserDisplayNamePrompt(request.userDisplayName)
+    const systemPromptAppend = [formatUserDisplayNamePrompt(request.userDisplayName),
+      gravitonTools && getDelegationPriorities(),
+      gravitonTools && 'For Graviton children, check subagent_manager providers and search_models. Omit routing arguments in user_managed. In model_managed an omitted provider means Claude: use claude_bridge for Claude or explicitly choose a permitted Graviton provider. Prefer shared repl variables for Graviton child handoffs. Use synchronous exec for stored data or async:true with await tools.call for dependent read_file, glob and ripgrep calls; return JSON into assign.'
+    ].filter(Boolean).join('\n\n') || undefined
     const launchKey = this.warm.enabled ? await claudeLaunchKey({ cwd, additionalDirectories: input.additionalDirectories, adaptiveThinking, mcp,
       plansDirectory: CLAUDE_PLANS_DIRECTORY, executable, hookShape: input.hookSession ? 'graviton-hooks' : 'native-only',
       disableNativeHooks, gravitonTools: Boolean(gravitonTools), transcriptRevision: Boolean(input.reviseTranscript), systemPromptAppend }) : ''
@@ -894,6 +898,13 @@ export class ClaudeSessionService {
     // read-only planning, so tools that need Agent mode wait for the approved plan. Chat mode asks
     // to switch when the call runs, as Graviton's own loop does.
     const gravitonDenial = (name: string, args: unknown): string | null => {
+      // The CLI resolves native worker models itself. Do not guess what an alias or agent definition selects.
+      if (name === 'Agent' || name === 'Task' || name === 'Workflow') {
+        try {
+          const restricted = this.deps.restrictWorkers?.() ?? request.subagentDefaults?.exclusions?.some(rule => rule.provider === 'claude')
+          if (restricted) return 'Native workers are disabled by Claude subagent exclusions. Use an allowed explicit route instead.'
+        } catch { return 'Cannot verify Claude subagent permissions.' }
+      }
       const tool = gravitonToolName(name)
       if (!tool) return null
       if (tool === 'revise_transcript' && !input.reviseTranscript) return 'Start a new user turn with /revise followed by your request.'

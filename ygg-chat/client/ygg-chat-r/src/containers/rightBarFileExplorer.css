@@ -33,6 +33,36 @@
 }
 .right-bar-explorer { color: var(--explorer-text); container-type: inline-size; }
 .right-bar-workspace-toolbar { color: var(--explorer-text); }
+
+/* transitions.dev card resize: keep the controls at full size as Explorer takes their space. */
+.right-bar-toolbar-slot.t-resize {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: clip;
+  height: calc(var(--explorer-control-size) + 1rem);
+}
+.right-bar-toolbar-slot[inert] { height: 0; }
+.right-bar-toolbar-slot[inert] .right-bar-workspace-toolbar { opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .right-bar-toolbar-slot[inert] {
+    transition-delay: calc(var(--ygg-motion-duration-fast) / 2);
+  }
+  .right-bar-workspace-toolbar {
+    transition: opacity var(--ygg-motion-duration-standard) ease-out;
+  }
+  .right-bar-toolbar-slot[inert] .right-bar-workspace-toolbar {
+    transition: opacity var(--ygg-motion-duration-fast) ease-in-out;
+  }
+  .right-bar-workspace-toolbar-docked {
+    transition-delay: calc(var(--ygg-motion-duration-fast) / 2);
+  }
+  @starting-style {
+    .right-bar-workspace-toolbar-docked { opacity: 0; }
+  }
+}
+
 .right-bar-workspace-chevron {
   transition: transform var(--ygg-motion-duration-standard) var(--ygg-motion-ease-emphasized);
 }
@@ -118,15 +148,10 @@
   .explorer-toolbar .explorer-icon { width: 36px; height: 36px; }
 }
 
-:is(.right-bar-explorer, .right-bar-workspace-toolbar) :is(button, input, h2):focus-visible {
+:is(.right-bar-explorer, .right-bar-workspace-toolbar) :is(button, h2):focus-visible {
   outline: 2px solid var(--explorer-accent);
   outline-offset: -2px;
 }
-.explorer-search:has(input:focus-visible) {
-  outline: 2px solid var(--explorer-accent);
-  outline-offset: -2px;
-}
-.explorer-search input:focus-visible { outline: none; }
 .explorer-search input::placeholder { color: var(--explorer-muted); opacity: 1; }
 .explorer-search input::-webkit-search-cancel-button { display: none; }
 .explorer-clear { width: 32px; height: 32px; background-color: transparent; }
@@ -224,6 +249,12 @@
   transition:
     opacity var(--reveal-dur) var(--reveal-ease),
     filter  var(--reveal-dur) var(--reveal-ease);
+}
+.right-bar-explorer .t-skel-content {
+  /* Keep the thumb visible against the Explorer surface, even at rest. */
+  --thin-scrollbar-thumb: var(--explorer-muted);
+  --thin-scrollbar-thumb-hover: var(--explorer-text);
+  scrollbar-width: thin;
 }
 .t-skel-content {
   z-index: 2;

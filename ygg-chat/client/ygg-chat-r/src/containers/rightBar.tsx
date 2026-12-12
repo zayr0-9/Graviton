@@ -3,7 +3,7 @@ import { getTerminalClient } from '../platform/terminalClient'
 import { isBrowserClient } from '../platform/clientCapabilities'
 import { getClientId } from '../helpers/clientId'
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Crosshair, Eraser, RotateCcw, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpToLine, ChevronRight, Crosshair, Eraser, File, GitBranch as GitBranchIcon, GitCompareArrows, GitFork, LoaderCircle, Plus, RotateCcw, RotateCw, Settings2, SquareArrowOutUpRight, Terminal, X } from 'lucide-react'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { ConversationId } from '../../../../shared/types'
@@ -52,6 +52,7 @@ import type { RootState } from '../store/store'
 import { localApi } from '../utils/api'
 import type { LocalGitFileContextResponse } from '../../shared/localGit'
 import { RightBarFileExplorer } from './RightBarFileExplorer'
+import './rightBarWorkspace.css'
 
 const monacoDockFallback = (
   <div className='flex h-full items-center justify-center text-xs text-neutral-500 dark:text-neutral-400'>
@@ -701,6 +702,7 @@ const RightBar: React.FC<RightBarProps> = ({
   // Tab state: 'git' for repository tools, 'note' for single conversation note,
   // 'terminal' for terminal management
   const [activeTab, setActiveTab] = useState<'git' | 'note' | 'terminal'>('note')
+  const isTerminalPanelCompact = shouldRenderExpandedContent && activeTab === 'terminal' && openTerminalTabs.length === 0
   const [gitRepositoryPath, setGitRepositoryPath] = useState<string | null>(null)
   const gitBasePath = gitRepositoryPath || currentPath || ccCwd || null
   const isGitTabAvailable = true
@@ -2088,28 +2090,21 @@ const RightBar: React.FC<RightBarProps> = ({
         key: 'conflicted' as const,
         label: 'Conflicted',
         files: gitOverviewData?.status.conflicted || [],
-        badgeClass:
-          'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200',
       },
       {
         key: 'staged' as const,
-        label: 'Staged Changes',
+        label: 'Staged changes',
         files: gitOverviewData?.status.staged || [],
-        badgeClass:
-          'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200',
       },
       {
         key: 'unstaged' as const,
-        label: 'Changes',
+        label: 'Unstaged changes',
         files: gitOverviewData?.status.unstaged || [],
-        badgeClass:
-          'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200',
       },
       {
         key: 'untracked' as const,
         label: 'Untracked',
         files: gitOverviewData?.status.untracked || [],
-        badgeClass: 'border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-500/40 dark:bg-sky-500/10 dark:text-sky-200',
       },
     ],
     [gitOverviewData]
@@ -2251,11 +2246,24 @@ const RightBar: React.FC<RightBarProps> = ({
     '--explorer-error-text': themeColor(customTheme.colors.toolJobsErrorText),
   } as React.CSSProperties : undefined
 
+  const workspaceTheme = customThemeEnabled ? {
+    '--workspace-surface': themeColor(customTheme.colors.settingsCustomThemesCardBg),
+    '--workspace-field': themeColor(customTheme.colors.settingsCustomThemesInnerCardBg),
+    '--workspace-button': themeColor(customTheme.colors.settingsCustomThemesButtonBg),
+    '--workspace-button-text': themeColor(customTheme.colors.settingsCustomThemesButtonText),
+    '--workspace-text': themeColor(customTheme.colors.toolJobsPrimaryText),
+    '--workspace-muted': themeColor(customTheme.colors.toolJobsMutedText),
+    '--workspace-active': themeColor(customTheme.colors.composerToggleActiveBg),
+    '--workspace-accent': themeColor(customTheme.colors.composerToggleActiveText),
+    '--workspace-error-bg': themeColor(customTheme.colors.toolJobsErrorBg),
+    '--workspace-error-text': themeColor(customTheme.colors.toolJobsErrorText),
+  } as React.CSSProperties : undefined
+
   const sidebarToggleLabel = isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
-  const workspaceToolbar = (
+  const renderWorkspaceToolbar = (docked: boolean) => (
     <div className={`right-bar-workspace-toolbar flex shrink-0 items-center gap-2 ${
       isCollapsed ? 'justify-center py-3 my-1 md:py-2.5 lg:p-1 xl:p-1 2xl:px-1 2xl:py-2' : 'px-4 py-2'
-    } ${isEditorDockOpen ? 'right-bar-workspace-toolbar-docked rounded-t-2xl' : ''}`}>
+    } ${docked ? 'right-bar-workspace-toolbar-docked rounded-t-2xl' : ''}`}>
       {!fullscreenWorkspace && (
         <Button
           variant='outline2'
@@ -2274,7 +2282,7 @@ const RightBar: React.FC<RightBarProps> = ({
       )}
       {shouldRenderExpandedContent && (
         <>
-          {hasDockTabs && <span className='shrink-0 px-1 text-sm font-semibold'>Dock</span>}
+          {docked && <span className='shrink-0 px-1 text-sm font-semibold'>Dock</span>}
           <button type='button' className='right-bar-browser-button flex min-w-0 items-center rounded-full px-3 text-sm font-medium' onClick={() => openBrowserDock()}>
             <span className='truncate'>New browser</span>
           </button>
@@ -2289,6 +2297,7 @@ const RightBar: React.FC<RightBarProps> = ({
       className={`right-bar-workspace relative z-10 h-full flex flex-col ${isEditorDockOpen ? 'overflow-visible' : 'overflow-hidden'} bg-transparent dark:bg-transparent flex-shrink-0 ${isResizingSidebar ? 'transition-none' : 'transition-[width,flex-basis] duration-[var(--ygg-motion-duration-layout)] ease-[var(--ygg-motion-ease-emphasized)] motion-reduce:transition-none'} ${className}`}
       style={{
         ...explorerTheme,
+        ...workspaceTheme,
         width: `${asideWidthPx}px`,
         maxWidth: '100%',
         flexBasis: `${asideWidthPx}px`,
@@ -2334,8 +2343,6 @@ const RightBar: React.FC<RightBarProps> = ({
         />
       )}
 
-      {!isEditorDockOpen && workspaceToolbar}
-
       {/* Main content wrapper - compact sidebar with floating dock overlay */}
       <div
         className={`relative flex-1 ${isCollapsed ? 'flex flex-col' : 'flex min-h-0'} ${isEditorDockOpen ? 'overflow-visible' : ''}`}
@@ -2352,7 +2359,7 @@ const RightBar: React.FC<RightBarProps> = ({
             }}
             aria-hidden={!isDockOverlayVisible}
           >
-            {isEditorDockOpen && workspaceToolbar}
+            {isDockOverlayVisible && renderWorkspaceToolbar(true)}
             <div className='relative min-h-0 min-w-0 flex-1'>
               <div
                 className='group absolute inset-y-0 left-0 z-30 flex cursor-col-resize select-none items-center justify-center'
@@ -2500,12 +2507,20 @@ const RightBar: React.FC<RightBarProps> = ({
               : undefined
           }
         >
+          {/* Resize only the sidebar slot, keeping the dock and its editor at their final bounds. */}
+          <div
+            className={`right-bar-toolbar-slot shrink-0 ${isCollapsed ? '' : 't-resize'}`}
+            inert={isDockOverlayVisible}
+          >
+            {renderWorkspaceToolbar(false)}
+          </div>
+
           {/* File browser - show when ccCwd is set and expanded */}
           {shouldRenderExpandedContent && ccCwd && (
             <div
               ref={explorerPanelRef}
               className='min-w-0 min-h-0 flex flex-col overflow-hidden px-2 pb-2'
-              style={{ flex: `${explorerSplitPercent} 1 0%` }}
+              style={{ flex: isTerminalPanelCompact ? '1 1 0%' : `${explorerSplitPercent} 1 0%` }}
             >
               <RightBarFileExplorer
                 workspacePath={ccCwd}
@@ -2533,7 +2548,7 @@ const RightBar: React.FC<RightBarProps> = ({
             </div>
           )}
 
-          {shouldRenderExpandedContent && ccCwd && (
+          {shouldRenderExpandedContent && ccCwd && !isTerminalPanelCompact && (
             <div
               role='separator'
               aria-orientation='horizontal'
@@ -2595,50 +2610,29 @@ const RightBar: React.FC<RightBarProps> = ({
 
           {/* Tab buttons - only show when expanded */}
           {shouldRenderExpandedContent && (
-            <div className='flex min-w-0 gap-2 overflow-hidden px-3 py-2 flex-shrink-0'>
-              {(
+            <div role='group' aria-label='Workspace panels' className='workspace-panel-switcher mx-2 flex min-w-0 shrink-0 gap-1 rounded-full p-1'>
+              {(['git', 'note', 'terminal'] as const).map(tab => (
                 <button
-                  onClick={() => setActiveTab('git')}
-                  className={`flex-1 px-2 py-2 text-sm font-medium rounded-xl transition-[background-color,color,transform] duration-150 ${
-                    activeTab === 'git'
-                      ? 'bg-neutral-50 acrylic-ultra-light-nb-3 text-stone-800 dark:text-stone-200 scale-102 dark:border-transparent shadow-[0px_0.5px_3px_1px_rgba(0,0,0,0.05)] dark:shadow-[0px_0.5px_3px_2px_rgba(0,0,0,0.05)]'
-                      : 'bg-transparent text-stone-600 dark:text-stone-300 hover:scale-101 hover:bg-neutral-50 dark:hover:bg-neutral-900/50 '
-                  }`}
+                  key={tab}
+                  type='button'
+                  aria-pressed={activeTab === tab}
+                  onClick={() => setActiveTab(tab)}
+                  className='workspace-panel-switch workspace-focus min-w-0 flex-1 truncate rounded-full px-2 py-2 text-sm font-medium'
+                  title={tab === 'terminal' ? 'Terminal sessions' : undefined}
                 >
-                  GIT
+                  {tab === 'git' ? 'Git' : tab === 'note' ? 'Note' : `Terminal${openTerminalTabs.length > 0 ? ` (${openTerminalTabs.length})` : ''}`}
                 </button>
-              )}
-              <button
-                onClick={() => setActiveTab('note')}
-                className={`flex-1 px-2 py-2 text-sm font-medium rounded-xl transition-[background-color,color,transform] duration-150 ${
-                  activeTab === 'note'
-                    ? 'bg-neutral-50 acrylic-ultra-light-nb-3 text-stone-800 dark:text-stone-200 scale-102 dark:border-transparent shadow-[0px_0.5px_3px_1px_rgba(0,0,0,0.05)] dark:shadow-[0px_0.5px_3px_2px_rgba(0,0,0,0.05)]'
-                    : 'bg-transparent text-stone-600 dark:text-stone-300 hover:scale-101 hover:bg-neutral-50 dark:hover:bg-neutral-900/50 '
-                }`}
-              >
-                Note
-              </button>
-              {(
-                <button
-                  onClick={() => setActiveTab('terminal')}
-                  className={`flex-1 px-2 py-2 text-sm font-medium rounded-xl transition-[background-color,color,transform] duration-150 ${
-                    activeTab === 'terminal'
-                      ? 'bg-neutral-50 acrylic-ultra-light-nb-3 text-stone-800 dark:text-stone-200 scale-102 dark:border-transparent shadow-[0px_0.5px_3px_-0.5px_rgba(0,0,0,0.05)] dark:shadow-[0px_0.5px_3px_2px_rgba(0,0,0,0.05)]'
-                      : 'bg-transparent hover:scale-101 text-stone-600 dark:text-stone-300 hover:bg-neutral-50 dark:hover:bg-neutral-900/50 '
-                  }`}
-                  title='Terminal sessions'
-                >
-                  Terminal {openTerminalTabs.length > 0 ? `(${openTerminalTabs.length})` : ''}
-                </button>
-              )}
+              ))}
             </div>
           )}
 
           {/* Content Area */}
           <div
             ref={lowerPanelRef}
-            style={shouldRenderExpandedContent && ccCwd ? { flex: `${100 - explorerSplitPercent} 1 0%` } : undefined}
-            className='flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden p-2 pt-2 2xl:pt-2 no-scrollbar scroll-fade dark:border-neutral-800 rounded-xl border-t-0'
+            style={shouldRenderExpandedContent && ccCwd && !isTerminalPanelCompact ? { flex: `${100 - explorerSplitPercent} 1 0%` } : undefined}
+            className={`min-w-0 min-h-0 overflow-y-auto overflow-x-hidden rounded-xl p-2 ${
+              isTerminalPanelCompact ? 'max-h-[45%] shrink-0' : 'flex-1'
+            } ${isTerminalPanelCompact || (activeTab === 'git' && !isCollapsed) ? 'thin-scrollbar' : 'no-scrollbar scroll-fade'}`}
             data-heimdall-wheel-exempt='true'
             data-heimdall-contextmenu-exempt='true'
           >
@@ -2688,68 +2682,44 @@ const RightBar: React.FC<RightBarProps> = ({
               <div className='h-full min-h-0' aria-hidden='true' />
             ) : activeTab === 'git' ? (
               pendingWorkspaceMutationDiffRequest ? (
-                <div className='text-xs text-neutral-500 dark:text-neutral-400 px-2 py-1'>Resolving file repositories...</div>
+                <div className='workspace-muted px-2 py-1 text-xs'>Resolving file repositories...</div>
               ) : !gitBasePath ? (
-                <div className='text-xs text-neutral-500 dark:text-neutral-400 px-2 py-1'>
+                <div className='workspace-muted px-2 py-1 text-xs'>
                   {gitActionFeedback?.message || 'Set conversation/project cwd first to inspect repository state.'}
                 </div>
               ) : isLoadingGitOverview && !gitOverviewData ? (
-                <div className='text-xs text-neutral-500 dark:text-neutral-400 px-2 py-1'>Loading repository...</div>
+                <div className='workspace-muted px-2 py-1 text-xs'>Loading repository...</div>
               ) : !gitOverviewData?.isGitRepo || !gitSummary ? (
-                <div className='space-y-2 px-2 py-1'>
-                  <div className='text-xs text-neutral-500 dark:text-neutral-400'>
-                    {gitActionFeedback?.message || 'No git repository detected for this path.'}
-                  </div>
-                  <div className='text-[11px] text-neutral-500 dark:text-neutral-400 break-all'>{gitBasePath}</div>
-                  <Button variant='outline2' size='small' onClick={() => void refetchGitOverview()}>
-                    Retry
-                  </Button>
+                <div className='workspace-muted space-y-2 px-2 py-1 text-xs'>
+                  <div>{gitActionFeedback?.message || 'No Git repository detected for this path.'}</div>
+                  <div className='break-all'>{gitBasePath}</div>
+                  <button type='button' className='workspace-action' onClick={() => void refetchGitOverview()}>Retry</button>
                 </div>
               ) : (
-                <div className='space-y-4'>
+                <section aria-label='Git repository' className='workspace-git space-y-3 rounded-2xl p-2'>
                   {gitActionFeedback && (
-                    <div
-                      className={`px-2 py-1 text-xs ${
-                        gitActionFeedback.type === 'success'
-                          ? 'text-emerald-700 dark:text-emerald-200'
-                          : 'text-rose-700 dark:text-rose-200'
-                      }`}
-                    >
-                      <div className='flex items-start justify-between gap-2'>
-                        <span>{gitActionFeedback.message}</span>
-                        <button
-                          onClick={() => setGitActionFeedback(null)}
-                          className='text-current opacity-60 transition-opacity hover:opacity-100'
-                          title='Dismiss'
-                        >
-                          <i className='bx bx-x text-sm' />
-                        </button>
-                      </div>
+                    <div data-tone={gitActionFeedback.type} className='workspace-feedback flex items-center justify-between gap-2 rounded-xl p-2 text-xs'>
+                      <span role={gitActionFeedback.type === 'error' ? 'alert' : 'status'} className='break-words min-w-0'>{gitActionFeedback.message}</span>
+                      <button type='button' className='workspace-control workspace-control-small' onClick={() => setGitActionFeedback(null)} aria-label='Dismiss Git feedback' title='Dismiss Git feedback'>
+                        <X size={16} strokeWidth={2.25} aria-hidden='true' />
+                      </button>
                     </div>
                   )}
 
-                  <div className='min-w-0 px-2 py-1'>
-                    <div className='flex flex-wrap items-start justify-between gap-3'>
+                  <div className='workspace-git-card min-w-0 rounded-xl p-3'>
+                    <div className='flex flex-wrap items-start justify-between gap-2'>
                       <div className='min-w-0 flex-1'>
-                        <div className='flex min-w-0 flex-wrap items-center gap-2'>
-                          <i className='bx bx-git-repo-forked shrink-0 text-sm text-neutral-500 dark:text-neutral-400' />
-                          <span className='min-w-0 truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100'>
-                            {gitSummary.repoName}
-                          </span>
-                          <span
-                            className={`shrink-0 text-[10px] font-medium ${
-                              gitSummary.isClean
-                                ? 'text-emerald-600 dark:text-emerald-300'
-                                : 'text-amber-600 dark:text-amber-300'
-                            }`}
-                          >
+                        <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
+                          <GitFork size={16} strokeWidth={2.25} className='workspace-muted shrink-0' aria-hidden='true' />
+                          <h2 className='min-w-0 truncate text-sm font-semibold' title={gitSummary.repoName}>{gitSummary.repoName}</h2>
+                          <span className='workspace-badge' data-tone={gitSummary.isClean ? undefined : 'active'}>
                             {gitSummary.isClean ? 'Clean' : 'Changes'}
                           </span>
                         </div>
-                        <div className='mt-1 break-all text-[11px] text-neutral-500 dark:text-neutral-400'>
+                        <div className='workspace-muted mt-1 break-all text-[11px]'>
                           {gitSummary.repoRoot}
                         </div>
-                        <div className='mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-neutral-500 dark:text-neutral-400'>
+                        <div className='workspace-muted mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]'>
                           <span className='max-w-full truncate'>
                             branch: {gitSummary.currentBranch || 'detached HEAD'}
                           </span>
@@ -2769,7 +2739,7 @@ const RightBar: React.FC<RightBarProps> = ({
                           type='button'
                           onClick={() => void refetchGitOverview()}
                           disabled={isFetchingGitOverview || isGitBusy}
-                          className='inline-flex h-7 w-7 items-center justify-center rounded-md border border-neutral-200 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'
+                          className='workspace-control'
                           aria-label={
                             isFetchingGitOverview ? 'Refreshing repository overview' : 'Refresh repository overview'
                           }
@@ -2777,16 +2747,13 @@ const RightBar: React.FC<RightBarProps> = ({
                             isFetchingGitOverview ? 'Refreshing repository overview' : 'Refresh repository overview'
                           }
                         >
-                          <i
-                            className={`bx ${isFetchingGitOverview ? 'bx-loader-circle animate-spin' : 'bx-refresh'} text-sm`}
-                            aria-hidden='true'
-                          />
+                          {isFetchingGitOverview ? <LoaderCircle size={18} className='motion-safe:animate-spin' aria-hidden='true' /> : <RotateCw size={18} strokeWidth={2.25} aria-hidden='true' />}
                         </button>
                         <button
                           type='button'
                           onClick={() => void handleGitStageAll()}
                           disabled={gitSummary.changedFilesCount === 0 || gitStageFilesMutation.isPending}
-                          className='inline-flex h-7 w-7 items-center justify-center rounded-md border border-neutral-200 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'
+                          className='workspace-control'
                           aria-label={
                             gitStageFilesMutation.isPending ? 'Staging all changed files' : 'Stage all changed files'
                           }
@@ -2794,71 +2761,68 @@ const RightBar: React.FC<RightBarProps> = ({
                             gitStageFilesMutation.isPending ? 'Staging all changed files' : 'Stage all changed files'
                           }
                         >
-                          <i
-                            className={`bx ${gitStageFilesMutation.isPending ? 'bx-loader-circle animate-spin' : 'bx-upload'} text-sm`}
-                            aria-hidden='true'
-                          />
+                          {gitStageFilesMutation.isPending ? <LoaderCircle size={18} className='motion-safe:animate-spin' aria-hidden='true' /> : <ArrowUpToLine size={18} strokeWidth={2.25} aria-hidden='true' />}
                         </button>
                       </div>
                     </div>
 
                     <div className='mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px]'>
-                      <span className='text-neutral-500 dark:text-neutral-400'>
+                      <span className='workspace-muted'>
                         Changed{' '}
-                        <span className='font-semibold text-neutral-900 dark:text-neutral-100'>
+                        <span className='workspace-primary font-semibold'>
                           {gitSummary.changedFilesCount}
                         </span>
                       </span>
-                      <span className='text-neutral-500 dark:text-neutral-400'>
+                      <span className='workspace-muted'>
                         Staged{' '}
-                        <span className='font-semibold text-neutral-900 dark:text-neutral-100'>
+                        <span className='workspace-primary font-semibold'>
                           {gitSummary.stagedCount}
                         </span>
                       </span>
-                      <span className='text-neutral-500 dark:text-neutral-400'>
+                      <span className='workspace-muted'>
                         Unstaged{' '}
-                        <span className='font-semibold text-neutral-900 dark:text-neutral-100'>
+                        <span className='workspace-primary font-semibold'>
                           {gitSummary.unstagedCount}
                         </span>
                       </span>
-                      <span className='text-neutral-500 dark:text-neutral-400'>
+                      <span className='workspace-muted'>
                         Untracked{' '}
-                        <span className='font-semibold text-neutral-900 dark:text-neutral-100'>
+                        <span className='workspace-primary font-semibold'>
                           {gitSummary.untrackedCount}
                         </span>
                       </span>
                     </div>
 
                     {gitSummary.remoteUrl && (
-                      <div className='mt-3 break-all text-[11px] text-neutral-500 dark:text-neutral-400'>
+                      <div className='workspace-muted mt-3 break-all text-[11px]'>
                         remote: {gitSummary.remoteUrl}
                       </div>
                     )}
                   </div>
 
-                  <div className='border-t border-neutral-200/70 px-2 pt-4 dark:border-neutral-800/70'>
+                  <div className='workspace-git-card rounded-xl p-3'>
                     <div className='mb-2 flex items-center justify-between gap-2'>
-                      <h3 className='text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500 dark:text-neutral-400'>
+                      <h3 className='text-xs font-semibold'>
                         Changes
                       </h3>
-                      <span className='text-[11px] text-neutral-500 dark:text-neutral-400'>
+                      <span className='workspace-muted text-[11px]'>
                         {gitSummary.changedFilesCount} file{gitSummary.changedFilesCount === 1 ? '' : 's'}
                       </span>
                     </div>
 
                     {gitStatusSections.every(section => section.files.length === 0) ? (
-                      <div className='text-xs text-neutral-500 dark:text-neutral-400'>Working tree is clean.</div>
+                      <div className='workspace-muted text-xs'>Working tree is clean.</div>
                     ) : (
                       <div className='space-y-3'>
                         {gitStatusSections.map(section => (
                           <div key={section.key}>
                             <div className='mb-1 flex items-center justify-between gap-2'>
                               <div className='flex items-center gap-2'>
-                                <span className='text-xs font-medium text-neutral-800 dark:text-neutral-200'>
+                                <span className='text-xs font-medium'>
                                   {section.label}
                                 </span>
                                 <span
-                                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${section.badgeClass}`}
+                                  className='workspace-badge' data-tone={section.key === 'conflicted' ? 'error' : undefined}
                                 >
                                   {section.files.length}
                                 </span>
@@ -2871,7 +2835,7 @@ const RightBar: React.FC<RightBarProps> = ({
                                     (gitSummary.unstagedCount === 0 && gitSummary.untrackedCount === 0) ||
                                     gitStageFilesMutation.isPending
                                   }
-                                  className='inline-flex h-6 w-6 items-center justify-center rounded-md border border-neutral-200 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'
+                                  className='workspace-control workspace-control-small'
                                   title={
                                     gitStageFilesMutation.isPending
                                       ? 'Staging all changed files'
@@ -2883,16 +2847,13 @@ const RightBar: React.FC<RightBarProps> = ({
                                       : 'Stage all changed files'
                                   }
                                 >
-                                  <i
-                                    className={`bx ${gitStageFilesMutation.isPending ? 'bx-loader-circle animate-spin' : 'bx-upload'} text-[12px]`}
-                                    aria-hidden='true'
-                                  />
+                                  {gitStageFilesMutation.isPending ? <LoaderCircle size={16} className='motion-safe:animate-spin' aria-hidden='true' /> : <ArrowUpToLine size={16} strokeWidth={2.25} aria-hidden='true' />}
                                 </button>
                               )}
                             </div>
 
                             {section.files.length === 0 ? (
-                              <div className='text-[11px] text-neutral-500 dark:text-neutral-400'>No files</div>
+                              <div className='workspace-muted text-[11px]'>No files</div>
                             ) : (
                               <div
                                 className={
@@ -2909,17 +2870,6 @@ const RightBar: React.FC<RightBarProps> = ({
                                       : section.key === 'untracked'
                                         ? Boolean(selectedGitDiff?.untracked)
                                         : !selectedGitDiff?.staged && !selectedGitDiff?.untracked)
-                                  // const fileStatusDescription = file.isDeleted
-                                  //   ? 'Deleted'
-                                  //   : file.isRenamed
-                                  //     ? 'Renamed'
-                                  //     : file.untracked
-                                  //       ? 'Untracked'
-                                  //       : file.conflicted
-                                  //         ? 'Conflict requires resolution'
-                                  //         : section.key === 'staged'
-                                  //           ? 'Staged'
-                                  //           : 'Modified in working tree'
                                   const normalizedRelativePath = normalizeRelativeGitPath(
                                     file.relativePath || file.displayPath || file.path
                                   )
@@ -2929,50 +2879,34 @@ const RightBar: React.FC<RightBarProps> = ({
                                   return (
                                     <div
                                       key={`${section.key}-${file.relativePath}`}
-                                      className={`group relative min-w-0 rounded-lg px-1 py-1 transition-colors ${
-                                        isSelected
-                                          ? 'bg-sky-50/60 dark:bg-sky-500/10'
-                                          : 'hover:bg-neutral-100/60 dark:hover:bg-neutral-900/40'
-                                      }`}
+                                      className='workspace-git-row relative min-w-0 rounded-xl p-1'
+                                      data-selected={isSelected}
                                     >
-                                      <div className='flex items-start gap-2'>
-                                        <span className='mt-0.5 inline-flex h-5 shrink-0 items-center rounded-full bg-neutral-100 px-1.5 text-[9px] font-semibold leading-none text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'>
-                                          {file.code}
-                                        </span>
-                                        <div className='min-w-0 flex-1'>
+                                      <div className='flex min-h-9 flex-wrap items-center gap-x-1.5'>
+                                        <div className='flex min-w-[7rem] flex-1 items-center gap-1.5'>
+                                          <span className='workspace-badge' data-tone={section.key === 'conflicted' ? 'error' : undefined}>{file.code}</span>
                                           <button
+                                            type='button'
+                                            aria-pressed={isSelected}
                                             onClick={() => handleSelectGitDiff(file, section.key === 'staged')}
-                                            className='w-full min-w-0 text-left'
+                                            className='workspace-focus block min-h-9 w-full min-w-0 rounded-lg text-left'
                                             title={normalizedRelativePath || file.displayPath}
                                           >
-                                            <div className='flex min-w-0 items-center gap-1.5'>
-                                              <span
-                                                className={`truncate text-xs font-medium ${
-                                                  isSelected
-                                                    ? 'text-sky-700 dark:text-sky-200'
-                                                    : 'text-neutral-800 dark:text-neutral-200'
-                                                }`}
-                                              >
-                                                {fileName}
-                                              </span>
-                                              <span className='truncate text-[10px] text-neutral-500 dark:text-neutral-400'>
-                                                {fileDirectoryPath}
-                                              </span>
-                                            </div>
-                                            {/* <div className='mt-0.5 truncate text-[10px] text-neutral-500 dark:text-neutral-400'>
-                                              {fileStatusDescription}
-                                            </div> */}
+                                            <span className='block truncate text-xs font-medium'>{fileName}</span>
+                                            {fileDirectoryPath !== '.' && (
+                                              <span className='workspace-muted block truncate text-[10px]'>{fileDirectoryPath}</span>
+                                            )}
                                           </button>
                                         </div>
-                                        <div className='pointer-events-none absolute right-1 top-1 z-10 flex items-center gap-1 rounded-md bg-white/90 p-0.5 opacity-0 shadow-sm ring-1 ring-black/5 backdrop-blur-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 dark:bg-neutral-950/90 dark:ring-white/10'>
+                                        <div className='workspace-git-actions ml-auto flex shrink-0 items-center gap-0.5 rounded-full motion-safe:transition-[opacity,translate]'>
                                           <button
                                             type='button'
                                             onClick={() => openGitDiffTab(file, section.key === 'staged')}
-                                            className='pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-200/70 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800/70 dark:hover:text-neutral-200'
+                                            className='workspace-control workspace-control-small'
                                             aria-label='Open diff'
                                             title='Open diff'
                                           >
-                                            <i className='bx bx-git-compare text-[12px]' aria-hidden='true' />
+                                            <GitCompareArrows size={16} strokeWidth={2.25} aria-hidden='true' />
                                           </button>
                                           {!file.isDeleted && (
                                             <button
@@ -2980,22 +2914,22 @@ const RightBar: React.FC<RightBarProps> = ({
                                               onClick={() =>
                                                 void openFileEditor(file.path, { relativePath: file.relativePath })
                                               }
-                                              className='pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-200/70 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800/70 dark:hover:text-neutral-200'
+                                              className='workspace-control workspace-control-small'
                                               aria-label='Open file'
                                               title='Open file'
                                             >
-                                              <i className='bx bx-file text-[12px]' aria-hidden='true' />
+                                              <File size={16} strokeWidth={2.25} aria-hidden='true' />
                                             </button>
                                           )}
                                           {onFilePathInsert && (
                                             <button
                                               type='button'
                                               onClick={() => onFilePathInsert(file.path)}
-                                              className='pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-200/70 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800/70 dark:hover:text-neutral-200'
+                                              className='workspace-control workspace-control-small'
                                               aria-label='Insert path'
                                               title='Insert path'
                                             >
-                                              <i className='bx bx-export text-[12px]' aria-hidden='true' />
+                                              <SquareArrowOutUpRight size={16} strokeWidth={2.25} aria-hidden='true' />
                                             </button>
                                           )}
                                           {section.key === 'staged' ? (
@@ -3003,22 +2937,22 @@ const RightBar: React.FC<RightBarProps> = ({
                                               type='button'
                                               onClick={() => void handleGitUnstageFile(file)}
                                               disabled={gitUnstageFilesMutation.isPending}
-                                              className='pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-200/70 hover:text-neutral-800 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-neutral-800/70 dark:hover:text-neutral-200'
+                                              className='workspace-control workspace-control-small'
                                               aria-label='Unstage file'
                                               title='Unstage file'
                                             >
-                                              <i className='bx bx-download text-[12px]' aria-hidden='true' />
+                                              <ArrowDownToLine size={16} strokeWidth={2.25} aria-hidden='true' />
                                             </button>
                                           ) : (
                                             <button
                                               type='button'
                                               onClick={() => void handleGitStageFile(file)}
                                               disabled={gitStageFilesMutation.isPending}
-                                              className='pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-200/70 hover:text-neutral-800 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-neutral-800/70 dark:hover:text-neutral-200'
+                                              className='workspace-control workspace-control-small'
                                               aria-label='Stage file'
                                               title='Stage file'
                                             >
-                                              <i className='bx bx-upload text-[12px]' aria-hidden='true' />
+                                              <ArrowUpToLine size={16} strokeWidth={2.25} aria-hidden='true' />
                                             </button>
                                           )}
                                         </div>
@@ -3034,40 +2968,32 @@ const RightBar: React.FC<RightBarProps> = ({
                     )}
                   </div>
 
-                  <div className='border-t border-neutral-200/70 px-2 pt-4 dark:border-neutral-800/70'>
+                  <div className='workspace-git-card rounded-xl p-3'>
                     <div className='mb-2 flex items-center justify-between gap-2'>
-                      <h3 className='text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500 dark:text-neutral-400'>
-                        Diff Preview
+                      <h3 className='text-xs font-semibold'>
+                        Diff preview
                       </h3>
                       {selectedGitDiff && (
-                        <span className='text-[11px] text-neutral-500 dark:text-neutral-400'>
+                        <span className='workspace-muted text-[11px]'>
                           {selectedGitDiff.staged ? 'staged' : selectedGitDiff.untracked ? 'untracked' : 'working tree'}
                         </span>
                       )}
                     </div>
 
                     {!selectedGitDiff || !selectedGitStatusFile ? (
-                      <div className='text-xs text-neutral-500 dark:text-neutral-400'>
-                        Select a changed file, then open its diff in the Monaco dock.
-                      </div>
+                      <div className='workspace-muted text-xs'>Select a changed file to open its diff.</div>
                     ) : (
                       <div className='space-y-1.5'>
-                        <div className='text-xs font-medium text-neutral-700 dark:text-neutral-200'>
-                          {selectedGitStatusFile.displayPath}
-                        </div>
-                        <div className='text-[11px] text-neutral-500 dark:text-neutral-400'>
-                          Monaco diff opens in the shared editor dock so file editing and git inspection stay in one
-                          place.
-                        </div>
+                        <div className='break-all text-xs font-medium'>{selectedGitStatusFile.displayPath}</div>
                         <div className='flex flex-wrap gap-2'>
                           <button
                             type='button'
                             onClick={() => openGitDiffTab(selectedGitStatusFile, Boolean(selectedGitDiff.staged))}
-                            className='inline-flex h-7 w-7 items-center justify-center rounded-md border border-neutral-200 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'
+                            className='workspace-control workspace-control-small'
                             title='Open diff'
                             aria-label='Open diff'
                           >
-                            <i className='bx bx-git-compare text-sm' aria-hidden='true' />
+                            <GitCompareArrows size={16} strokeWidth={2.25} aria-hidden='true' />
                           </button>
                           {!selectedGitStatusFile.isDeleted && (
                             <button
@@ -3077,11 +3003,11 @@ const RightBar: React.FC<RightBarProps> = ({
                                   relativePath: selectedGitStatusFile.relativePath,
                                 })
                               }
-                              className='inline-flex h-7 w-7 items-center justify-center rounded-md border border-neutral-200 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'
+                              className='workspace-control workspace-control-small'
                               title='Open file'
                               aria-label='Open file'
                             >
-                              <i className='bx bx-file text-sm' aria-hidden='true' />
+                              <File size={16} strokeWidth={2.25} aria-hidden='true' />
                             </button>
                           )}
                         </div>
@@ -3089,12 +3015,12 @@ const RightBar: React.FC<RightBarProps> = ({
                     )}
                   </div>
 
-                  <div className='border-t border-neutral-200/70 px-2 pt-4 dark:border-neutral-800/70'>
+                  <div className='workspace-git-card rounded-xl p-3'>
                     <div className='mb-2 flex items-center justify-between gap-2'>
-                      <h3 className='text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500 dark:text-neutral-400'>
+                      <h3 className='text-xs font-semibold'>
                         Branches
                       </h3>
-                      <span className='text-[11px] text-neutral-500 dark:text-neutral-400'>
+                      <span className='workspace-muted text-[11px]'>
                         {gitOverviewData?.branches.local.length || 0} local
                       </span>
                     </div>
@@ -3109,53 +3035,46 @@ const RightBar: React.FC<RightBarProps> = ({
                             void handleGitCreateBranch()
                           }
                         }}
-                        placeholder='new-branch-name'
-                        className='flex-1 rounded-md border border-transparent bg-neutral-100/70 px-2 py-1.5 text-sm text-neutral-900 focus:border-neutral-300 focus:bg-white dark:bg-neutral-900/60 dark:text-neutral-100 dark:focus:border-neutral-700 dark:focus:bg-neutral-900'
+                        placeholder='Branch name'
+                        aria-label='New branch name'
+                        className='workspace-field workspace-text-field min-w-0 flex-1 rounded-full px-3 text-sm'
                       />
                       <button
                         type='button'
                         onClick={() => void handleGitCreateBranch()}
                         disabled={!newGitBranchName.trim() || gitCreateBranchMutation.isPending}
-                        className='inline-flex h-8 w-8 items-center justify-center rounded-md border border-neutral-200 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-200'
+                        className='workspace-control'
                         title={gitCreateBranchMutation.isPending ? 'Creating branch' : 'Create branch'}
                         aria-label={gitCreateBranchMutation.isPending ? 'Creating branch' : 'Create branch'}
                       >
-                        <i
-                          className={`bx ${gitCreateBranchMutation.isPending ? 'bx-loader-circle animate-spin' : 'bx-git-branch'} text-sm`}
-                          aria-hidden='true'
-                        />
+                        {gitCreateBranchMutation.isPending ? <LoaderCircle size={18} className='motion-safe:animate-spin' aria-hidden='true' /> : <GitBranchIcon size={18} strokeWidth={2.25} aria-hidden='true' />}
                       </button>
                     </div>
 
                     <div className='space-y-1.5'>
                       {displayedLocalBranches.length === 0 ? (
-                        <div className='text-xs text-neutral-500 dark:text-neutral-400'>No local branches.</div>
+                        <div className='workspace-muted text-xs'>No local branches.</div>
                       ) : (
                         displayedLocalBranches.map(branch => (
-                          <div key={branch.name} className='flex items-center justify-between gap-3 px-1 py-1.5'>
+                          <div key={branch.name} className='flex items-center justify-between gap-2 px-1 py-1.5'>
                             <div className='min-w-0 flex-1'>
-                              <div className='flex items-center gap-2'>
-                                <span className='truncate text-xs font-medium text-neutral-800 dark:text-neutral-200'>
-                                  {branch.name}
-                                </span>
-                                {branch.current && (
-                                  <span className='text-[10px] font-medium text-sky-600 dark:text-sky-300'>
-                                    current
-                                  </span>
-                                )}
-                              </div>
-                              <div className='mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400'>
+                              <div className='truncate text-xs font-medium' title={branch.name}>{branch.name}</div>
+                              <div className='workspace-muted mt-0.5 text-[11px]'>
                                 {branch.shortHash || '----'} {branch.relativeDate ? `• ${branch.relativeDate}` : ''}
                               </div>
                             </div>
-                            <button
-                              type='button'
-                              onClick={() => void handleGitCheckoutBranch(branch)}
-                              disabled={branch.current || gitCheckoutBranchMutation.isPending}
-                              className='shrink-0 text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-800 disabled:opacity-50 dark:text-neutral-400 dark:hover:text-neutral-200'
-                            >
-                              {branch.current ? 'Current' : 'Checkout'}
-                            </button>
+                            {branch.current ? (
+                              <span className='workspace-badge' data-tone='active'>Current</span>
+                            ) : (
+                              <button
+                                type='button'
+                                onClick={() => void handleGitCheckoutBranch(branch)}
+                                disabled={gitCheckoutBranchMutation.isPending}
+                                className='workspace-action'
+                              >
+                                Checkout
+                              </button>
+                            )}
                           </div>
                         ))
                       )}
@@ -3163,12 +3082,12 @@ const RightBar: React.FC<RightBarProps> = ({
 
                     {displayedRemoteBranches.length > 0 && (
                       <div className='mt-3'>
-                        <div className='mb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-500 dark:text-neutral-400'>
+                        <div className='workspace-muted mb-2 text-[11px] font-medium'>
                           Remote
                         </div>
                         <div className='space-y-1'>
                           {displayedRemoteBranches.map(branch => (
-                            <div key={branch.name} className='text-[11px] text-neutral-600 dark:text-neutral-300'>
+                            <div key={branch.name} className='workspace-muted break-all text-[11px]'>
                               {branch.name}
                             </div>
                           ))}
@@ -3177,42 +3096,42 @@ const RightBar: React.FC<RightBarProps> = ({
                     )}
                   </div>
 
-                  <div className='border-t border-neutral-200/70 px-2 pt-4 dark:border-neutral-800/70'>
+                  <div className='workspace-git-card rounded-xl p-3'>
                     <div className='mb-2 flex items-center justify-between gap-2'>
-                      <h3 className='text-xs font-semibold text-neutral-500 dark:text-neutral-400'>
-                        Commit Graph
+                      <h3 className='text-xs font-semibold'>
+                        Commit graph
                       </h3>
-                      <span className='text-[11px] text-neutral-500 dark:text-neutral-400'>
+                      <span className='workspace-muted text-[11px]'>
                         last {graphCommits.length}
                       </span>
                     </div>
                     <CommitGraph commits={graphCommits} />
                   </div>
 
-                  <div className='border-t border-neutral-200/70 px-2 pt-4 dark:border-neutral-800/70'>
+                  <div className='workspace-git-card rounded-xl p-3'>
                     <div className='mb-2 flex items-center justify-between gap-2'>
-                      <h3 className='text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500 dark:text-neutral-400'>
-                        Recent Commits
+                      <h3 className='text-xs font-semibold'>
+                        Recent commits
                       </h3>
-                      <span className='text-[11px] text-neutral-500 dark:text-neutral-400'>
+                      <span className='workspace-muted text-[11px]'>
                         last {displayedGitCommits.length}
                       </span>
                     </div>
                     {displayedGitCommits.length === 0 ? (
-                      <div className='text-xs text-neutral-500 dark:text-neutral-400'>No commits available.</div>
+                      <div className='workspace-muted text-xs'>No commits available.</div>
                     ) : (
                       <div className='space-y-1.5'>
                         {displayedGitCommits.map((commit: GitCommit) => (
                           <div key={commit.hash} className='px-1 py-1.5'>
                             <div className='flex items-center gap-2'>
-                              <span className='font-mono text-[10px] font-semibold text-neutral-500 dark:text-neutral-400'>
+                              <span className='workspace-muted shrink-0 font-mono text-[10px] font-semibold'>
                                 {commit.shortHash}
                               </span>
-                              <span className='truncate text-xs font-medium text-neutral-800 dark:text-neutral-200'>
+                              <span className='truncate text-xs font-medium'>
                                 {commit.subject}
                               </span>
                             </div>
-                            <div className='mt-0.5 text-[10px] text-neutral-500 dark:text-neutral-400'>
+                            <div className='workspace-muted mt-0.5 text-[10px]'>
                               {commit.author} • {commit.relativeDate}
                               {commit.decorations ? ` • ${commit.decorations}` : ''}
                             </div>
@@ -3221,144 +3140,85 @@ const RightBar: React.FC<RightBarProps> = ({
                       </div>
                     )}
                   </div>
-                </div>
+                </section>
               )
             ) : activeTab === 'terminal' ? (
-              <div className='space-y-3'>
-                <div className='px-2 py-1'>
-                  <div className='flex items-start justify-between gap-3'>
-                    <div className='min-w-0 flex-1'>
-                      <h3 className='text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500 dark:text-neutral-400'>
-                        Terminal
-                      </h3>
-                      <div className='mt-1 text-sm font-semibold text-neutral-900 dark:text-neutral-100'>
-                        {openTerminalTabs.length} tab{openTerminalTabs.length === 1 ? '' : 's'} •{' '}
-                        {openTerminalTabs.filter(tab => tab.status === 'open' || tab.status === 'launching').length}{' '}
-                        running
+              <section aria-label='Terminal sessions' className='workspace-primary space-y-2'>
+                <div className='workspace-panel-card rounded-2xl p-3'>
+                  <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2'>
+                    <div className='flex min-w-0 items-center gap-2'>
+                      <Terminal size={18} strokeWidth={2.25} className='workspace-muted shrink-0' aria-hidden='true' />
+                      <div className='min-w-0'>
+                        <h2 className='text-base font-semibold'>{openTerminalTabs.length ? 'Terminal sessions' : 'No terminals open'}</h2>
+                        {openTerminalTabs.length > 0 && (
+                          <p className='workspace-muted text-sm'>
+                            {openTerminalTabs.filter(tab => tab.status === 'open' || tab.status === 'launching').length} running
+                          </p>
+                        )}
                       </div>
                     </div>
-                    <button
-                      type='button'
-                      onClick={() => openNewTerminalDock()}
-                      disabled={!(currentPath || ccCwd)}
-                      className='text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-800 disabled:opacity-50 dark:text-neutral-400 dark:hover:text-neutral-200'
-                    >
-                      New
-                    </button>
-                  </div>
-
-                  <div className='mt-2 flex flex-wrap gap-x-3 gap-y-1'>
-                    {/* <button
-                      type='button'
-                      onClick={() => openNewTerminalDock(currentPath || ccCwd)}
-                      disabled={!(currentPath || ccCwd)}
-                      className='text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-800 disabled:opacity-50 dark:text-neutral-400 dark:hover:text-neutral-200'
-                    >
-                      Current path
-                    </button> */}
-                    {ccCwd && currentPath && currentPath !== ccCwd && (
+                    <div className='flex flex-wrap items-center gap-1.5'>
                       <button
                         type='button'
-                        onClick={() => openNewTerminalDock(ccCwd)}
-                        className='text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
+                        onClick={() => openNewTerminalDock()}
+                        disabled={!(currentPath || ccCwd)}
+                        title={currentPath || ccCwd ? 'Open a terminal in the current folder' : 'Choose a workspace folder to open a terminal'}
+                        className='workspace-action workspace-terminal-launch gap-1.5'
                       >
-                        Root
-                      </button>
-                    )}
-                    {activeTerminalDock && (
-                      <button
-                        type='button'
-                        onClick={() => setActiveDockTabId(getTerminalDockTabId(activeTerminalDock.id))}
-                        className='text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
-                      >
-                        Focus active
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className='border-t border-neutral-200/70 px-2 pt-4 dark:border-neutral-800/70'>
-                  <button
-                    type='button'
-                    onClick={() => setIsTerminalPreferencesOpen(value => !value)}
-                    className='flex w-full items-center justify-between gap-2 text-left'
-                    aria-expanded={isTerminalPreferencesOpen}
-                  >
-                    <h3 className='text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500 dark:text-neutral-400'>
-                      Preferences
-                    </h3>
-                    <span className='flex items-center gap-2 text-[10px] text-neutral-500 dark:text-neutral-400'>
-                      {terminalPreferences.restoreSessionsOnLaunch ? 'Restore on' : 'Restore off'} ·{' '}
-                      {terminalPreferences.persistHistory ? 'History on' : 'History off'}
-                      <i
-                        className={`bx bx-chevron-down text-sm transition-transform ${
-                          isTerminalPreferencesOpen ? 'rotate-180' : ''
-                        }`}
-                        aria-hidden='true'
-                      />
-                    </span>
-                  </button>
-                  <div
-                    className={`grid transition-[grid-template-rows,opacity,margin-top] duration-200 ease-in-out ${
-                      isTerminalPreferencesOpen ? 'mt-2 grid-rows-[1fr] opacity-100' : 'mt-0 grid-rows-[0fr] opacity-0'
-                    }`}
-                  >
-                    <div className='min-h-0 overflow-hidden divide-y divide-neutral-200/70 dark:divide-neutral-800/70'>
-                      <button
-                        type='button'
-                        onClick={() =>
-                          setTerminalPreferences(current => ({
-                            ...current,
-                            restoreSessionsOnLaunch: !current.restoreSessionsOnLaunch,
-                          }))
-                        }
-                        className='group flex w-full items-center justify-between gap-3 py-1.5 text-left'
-                        tabIndex={isTerminalPreferencesOpen ? 0 : -1}
-                      >
-                        <span className='min-w-0 text-[11px] font-medium text-neutral-900 dark:text-neutral-100'>
-                          Restore sessions
-                        </span>
-                        <span className='inline-flex shrink-0 items-center justify-center rounded-full bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 transition-transform duration-150 group-hover:scale-110 group-focus-visible:scale-110 dark:bg-neutral-800 dark:text-neutral-400'>
-                          {terminalPreferences.restoreSessionsOnLaunch ? 'On' : 'Off'}
-                        </span>
+                        <Plus size={18} strokeWidth={2.25} aria-hidden='true' />
+                        <span>New terminal</span>
                       </button>
                       <button
                         type='button'
-                        onClick={() =>
-                          setTerminalPreferences(current => ({
-                            ...current,
-                            persistHistory: !current.persistHistory,
-                          }))
-                        }
-                        className='group flex w-full items-center justify-between gap-3 py-1.5 text-left'
-                        tabIndex={isTerminalPreferencesOpen ? 0 : -1}
+                        onClick={() => setIsTerminalPreferencesOpen(value => !value)}
+                        className='workspace-control workspace-terminal-preferences'
+                        aria-expanded={isTerminalPreferencesOpen}
+                        aria-label='Terminal preferences'
+                        title='Terminal preferences'
                       >
-                        <span className='min-w-0 text-[11px] font-medium text-neutral-900 dark:text-neutral-100'>
-                          Persist history
-                        </span>
-                        <span className='inline-flex shrink-0 items-center justify-center rounded-full bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 transition-transform duration-150 group-hover:scale-110 group-focus-visible:scale-110 dark:bg-neutral-800 dark:text-neutral-400'>
-                          {terminalPreferences.persistHistory ? 'On' : 'Off'}
-                        </span>
+                        <Settings2 size={18} strokeWidth={2.25} aria-hidden='true' />
                       </button>
                     </div>
                   </div>
+                  {isTerminalPreferencesOpen && (
+                    <div className='mt-2 grid gap-1'>
+                      {([
+                        ['restoreSessionsOnLaunch', 'Restore sessions'],
+                        ['persistHistory', 'Persist history'],
+                      ] as const).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type='button'
+                          aria-label={label}
+                          aria-pressed={terminalPreferences[key]}
+                          onClick={() => setTerminalPreferences(current => ({ ...current, [key]: !current[key] }))}
+                          className='workspace-panel-switch workspace-focus flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm'
+                        >
+                          <span>{label}</span>
+                          <span className='workspace-badge'>{terminalPreferences[key] ? 'On' : 'Off'}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {((ccCwd && currentPath && currentPath !== ccCwd) || activeTerminalDock) && (
+                    <div className='mt-2 flex flex-wrap gap-1.5'>
+                      {ccCwd && currentPath && currentPath !== ccCwd && (
+                        <button type='button' className='workspace-action' onClick={() => openNewTerminalDock(ccCwd)}>
+                          Open at root
+                        </button>
+                      )}
+                      {activeTerminalDock && (
+                        <button type='button' className='workspace-action' onClick={() => setActiveDockTabId(getTerminalDockTabId(activeTerminalDock.id))}>
+                          Focus active terminal
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className='border-t border-neutral-200/70 px-2 pt-4 dark:border-neutral-800/70'>
-                  <div className='mb-2 flex items-center justify-between gap-2'>
-                    <h3 className='text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-500 dark:text-neutral-400'>
-                      Open Tabs
-                    </h3>
-                    <span className='text-[11px] text-neutral-500 dark:text-neutral-400'>
-                      {openTerminalTabs.length === 0 ? 'None' : `${openTerminalTabs.length} available`}
-                    </span>
-                  </div>
-
-                  {openTerminalTabs.length === 0 ? (
-                    <div className='text-xs text-neutral-500 dark:text-neutral-400'>
-                      No terminal tabs yet. Launch one from above.
-                    </div>
-                  ) : (
+                {openTerminalTabs.length > 0 && (
+                  <div className='px-2 py-1'>
+                    <h3 className='mb-1 text-sm font-semibold'>Open tabs</h3>
                     <div className='divide-y divide-neutral-200/70 dark:divide-neutral-800/70'>
                       {openTerminalTabs.map(tab => {
                         const tabDockId = getTerminalDockTabId(tab.id)
@@ -3467,9 +3327,9 @@ const RightBar: React.FC<RightBarProps> = ({
                         )
                       })}
                     </div>
-                  )}
-                </div>
-              </div>
+                  </div>
+                )}
+              </section>
             ) : conversationId ? (
               <ResearchNotePane
                 key={conversationId}

@@ -1,3 +1,5 @@
+import { z } from 'zod'
+import { PARENT_ONLY_TOOLS } from '../../../../../shared/hostSubagentPreferences.js'
 import { installChildRunSnapshot } from './childRunSnapshot.js'
 import { parseAdditionalCwds } from '../../toolAccessContext.js'
 import type {
@@ -17,6 +19,8 @@ import type { ProviderTokenStore } from '../providers/tokenStore.js'
 import { messageToolCalls } from '../providers/toolResultSanitizer.js'
 import type { RunSession, RunSessionRegistry } from './runSessionRegistry.js'
 import { ProviderRouter } from './providerRouter.js'
+import type { SubagentExclusion } from '../../../../../shared/hostSubagentPreferences.js'
+import { assertSubagentAllowed, delegationProvider } from './subagentCatalog.js'
 import type { GenerateCompactionSummaryInput } from './compactionService.js'
 import { SubagentTranscriptSink } from './subagentTranscriptSink.js'
 import { MessageInputQueue } from './messageInputQueue.js'
@@ -29,6 +33,8 @@ import {
 } from './toolLoopService.js'
 import {
   assertToolAllowedWithoutAutoApprove,
+  AUTO_APPROVE_REQUIRED_TOOL_NAMES,
+  requiresAgentMode,
   filterToolsForOperationMode,
 } from '../../../../../shared/operationModeToolPolicy.js'
 
@@ -44,6 +50,7 @@ export interface CompactionSummaryGenerator {
 }
 
 interface SubagentRunServiceDeps {
+  exclusions?: () => SubagentExclusion[]
   statements?: any
   runRepo?: SubagentRunRepo
   streamingRunRepo?: StreamingRunRepo
@@ -62,6 +69,32 @@ interface SubagentRunServiceDeps {
    * => background runs simply don't stream live; the persisted transcript still works.
    */
   runSessions?: RunSessionRegistry
+}
+
+// First prompt metadata survives compaction. Never persist credentials or grant access from a saved run.
+const launchPolicy = z.object({
+  tools: z.array(z.string()), maxTurns: z.number().int().positive(),
+  reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
+  think: z.boolean().optional(), contextLength: z.number().positive().optional(),
+  autoApprove: z.boolean(), operationMode: z.enum(['plan', 'execute']), fullAccess: z.boolean(),
+})
+
+function restoreLaunchPolicy(request: HeadlessSubagentStreamRequest, first?: SubagentMessageRow) {
+  const meta = typeof first?.meta === 'string' ? JSON.parse(first.meta) : first?.meta
+  if (meta?.subagentPolicy === undefined) {
+    // Legacy attempts have no durable tool grants. Never expand them to the new all-tools default.
+    request.tools = []
+    return
+  }
+  const original = launchPolicy.parse(meta.subagentPolicy)
+  request.tools = original.tools.filter(name => !request.tools || request.tools.includes(name))
+  request.maxTurns = Math.min(request.maxTurns ?? original.maxTurns, original.maxTurns)
+  request.reasoningEffort = original.reasoningEffort
+  request.think = original.think
+  request.contextLength = original.contextLength
+  request.autoApprove &&= original.autoApprove
+  request.fullAccess &&= original.fullAccess
+  if (original.operationMode === 'plan') request.operationMode = 'plan'
 }
 
 const DEFAULT_MODEL = 'gpt-5.6-sol'
@@ -171,7 +204,14 @@ export class SubagentRunService {
   /** Retain bounded terminal mailboxes so status/wait can report undelivered instructions. */
   private readonly inputQueues = new Map<string, MessageInputQueue>()
 
+  private readonly exclusions?: () => SubagentExclusion[]
+
+  private checkRoute(provider: string, modelName: string) {
+    if (this.exclusions) assertSubagentAllowed(this.exclusions(), delegationProvider(provider), modelName)
+  }
+
   constructor(deps: SubagentRunServiceDeps) {
+    this.exclusions = deps.exclusions
     this.runRepo = deps.runRepo ?? new SubagentRunRepo({ statements: deps.statements })
     this.streamingRunRepo = deps.streamingRunRepo ?? new StreamingRunRepo({ statements: deps.statements })
     this.providerRouter = deps.providerRouter ?? new ProviderRouter({ tokenStore: deps.tokenStore })
@@ -346,6 +386,9 @@ export class SubagentRunService {
     // any asynchronous preparation. A concurrent waiter can now attach during
     // token refresh/tool resolution instead of observing a running row with no
     // local runtime owner.
+    const original = this.runRepo.getRunById(runId)
+    request = { ...request, provider: original?.provider || request.provider, modelName: original?.model_name || request.modelName }
+    this.checkRoute(request.provider || 'openaichatgpt', request.modelName || DEFAULT_MODEL)
     if (!this.runRepo.reopenRun(runId)) return null
     const reopened = this.runRepo.getRunById(runId)
     const handle = reopened?.handle ?? null
@@ -445,6 +488,8 @@ export class SubagentRunService {
     // enqueue validates the identical payload before checking the closed flag.
     if (queue?.get(requestId)) return { ...queue.enqueue({ requestId, content: message }, 0) }
     if (!active || active.controller.signal.aborted || !queue || queue.closed) return null
+    const run = this.runRepo.getRunById(active.runId)
+    if (run?.provider) this.checkRoute(run.provider, run.model_name || DEFAULT_MODEL)
     return { ...queue.enqueue({ requestId, content: message }, 0) }
   }
 
@@ -471,6 +516,15 @@ export class SubagentRunService {
     return this.streamingRunRepo.latestSubagentStreamIdByToolCall(toolCallId)
   }
 
+  private resolveChildTools(request: HeadlessSubagentStreamRequest, mode: 'plan' | 'execute') {
+    const denied = new Set(request.disallowedTools)
+    const resolved = this.resolveToolsByName(request.tools)
+    return filterToolsForOperationMode(resolved.tools, mode).filter(({ name }) =>
+      (!request.tools || request.tools.includes(name)) && !PARENT_ONLY_TOOLS.has(name) &&
+      !denied.has(name) && !denied.has('*') && !(name === 'mcp_manager' && denied.has('mcp__*')) &&
+      (request.autoApprove || !AUTO_APPROVE_REQUIRED_TOOL_NAMES.has(name)) && !requiresAgentMode({ name }, mode))
+  }
+
   private async prepareRun(
     request: HeadlessSubagentStreamRequest,
     emit: (event: HeadlessSubagentStreamEvent) => void
@@ -482,6 +536,7 @@ export class SubagentRunService {
     const operationMode = request.operationMode === 'plan' ? 'plan' : 'execute'
     const maxTurns = clampMaxTurns(request.maxTurns)
 
+    this.checkRoute(provider, modelName)
     // Refresh provider auth from the Electron store in case the user signed in
     // or tokens rotated after the server started.
     try {
@@ -490,15 +545,7 @@ export class SubagentRunService {
       console.warn('[subagent] provider token refresh failed (continuing):', error)
     }
 
-    const resolved = this.resolveToolsByName(request.tools)
-    let tools = resolved.tools
-    // Agent definition deny-list (docs §6.2 `disallowedTools`), applied after resolution
-    // so it also trims the default tool set when the definition names no `tools`.
-    if (Array.isArray(request.disallowedTools) && request.disallowedTools.length > 0) {
-      const denied = new Set(request.disallowedTools)
-      tools = tools.filter(tool => !denied.has(tool.name) && !(denied.has('mcp__*') && tool.name.startsWith('mcp__')))
-    }
-    tools = filterToolsForOperationMode(tools, operationMode)
+    const tools = this.resolveChildTools(request, operationMode)
     const resolvedToolNames = tools.map(tool => tool.name)
 
     const run = this.runRepo.createRun({
@@ -556,6 +603,9 @@ export class SubagentRunService {
       role: 'user',
       content: request.prompt,
       contentBlocks: [{ type: 'text', content: request.prompt, subagent_role: 'user_prompt' }],
+      meta: { subagentPolicy: { tools: resolvedToolNames, maxTurns, operationMode, autoApprove: request.autoApprove,
+        fullAccess: request.fullAccess === true, reasoningEffort: request.reasoningEffort, think: request.think,
+        contextLength: request.contextLength && request.contextLength > 0 ? request.contextLength : undefined } },
     })
 
     return {
@@ -624,7 +674,9 @@ export class SubagentRunService {
     this.repairDanglingToolUse(runId)
     const run = this.runRepo.getRunById(runId)
     const messages = this.runRepo.getMessages(runId)
+    restoreLaunchPolicy(request, messages[0])
     const priorTurns = messages.filter(message => message.role === 'assistant').length
+    if (priorTurns >= clampMaxTurns(request.maxTurns)) throw new Error('Subagent turn limit reached. Start a new run instead.')
 
     const provider =
       typeof request.provider === 'string' && request.provider.trim() ? request.provider.trim() : 'openaichatgpt'
@@ -639,15 +691,7 @@ export class SubagentRunService {
       console.warn('[subagent] provider token refresh failed (continuing):', error)
     }
 
-    const resolved = this.resolveToolsByName(request.tools)
-    let tools = resolved.tools
-    // Agent definition deny-list (docs §6.2 `disallowedTools`), applied after resolution
-    // so it also trims the default tool set when the definition names no `tools`.
-    if (Array.isArray(request.disallowedTools) && request.disallowedTools.length > 0) {
-      const denied = new Set(request.disallowedTools)
-      tools = tools.filter(tool => !denied.has(tool.name) && !(denied.has('mcp__*') && tool.name.startsWith('mcp__')))
-    }
-    tools = filterToolsForOperationMode(tools, operationMode)
+    const tools = this.resolveChildTools(request, operationMode)
     const resolvedToolNames = tools.map(tool => tool.name)
 
     // Fresh streaming row for this attempt: new streamId, same content ownership.
@@ -787,23 +831,21 @@ export class SubagentRunService {
     let toolCallsUsed = 0
     const toolsExecuted: Array<{ name: string; success: boolean }> = []
 
+    const allowedToolNames = new Set(tools.map(tool => tool.name))
     const countingExecutor: ToolExecutor = async (toolCall: ProviderToolCall, context) => {
-      if (!request.autoApprove) {
-        try {
-          assertToolAllowedWithoutAutoApprove(toolCall)
-        } catch (error) {
-          toolsExecuted.push({ name: toolCall.name, success: false })
-          throw error
-        }
-      }
-      toolCallsUsed += 1
       try {
+        if (!request.autoApprove) assertToolAllowedWithoutAutoApprove(toolCall)
+        // Every dispatch goes through this check, including nested batches and REPL calls.
+        if (!allowedToolNames.has(toolCall.name) || requiresAgentMode(toolCall, operationMode)) {
+          throw new Error(`Tool is not available to this subagent: ${toolCall.name}`)
+        }
+        toolCallsUsed += 1
         const result = await this.toolExecutor(toolCall, {
           ...context, nestedExecutor: context.nestedExecutor ?? countingExecutor, replOwnerId: runId,
           // The child loop omits parent lineage; restore only trusted request ownership
           // for the shared REPL. Direct HTTP child requests deliberately have none.
           lineageId: request.lineageId ?? null,
-          allowedToolNames: new Set(tools.map(tool => tool.name)),
+          allowedToolNames,
         })
         toolsExecuted.push({ name: toolCall.name, success: true })
         return result
@@ -830,9 +872,14 @@ export class SubagentRunService {
           assistantParentId,
           history,
           userContent: loopUserContent,
-          systemPrompt: request.systemPrompt ?? null,
+          // A worker may not know its own model. Make the scout role explicit without interpolating untrusted model IDs.
+          systemPrompt: /(?:^|[./_-])(?:gpt-6[- ]nano|claude[- ]haiku)(?:$|[.:/_-])/i.test(modelName)
+            ? `${request.systemPrompt ?? ''}\n\nYour assignment is read-only scouting. Never implement changes; return implementation requests to the parent.`
+            : request.systemPrompt ?? null,
           temperature: request.temperature,
           reasoningConfig: request.reasoningEffort ? { effort: request.reasoningEffort } : undefined,
+          think: request.think,
+          toolAutoApprove: request.autoApprove,
           serviceTier: provider === 'openaichatgpt' ? request.serviceTier : undefined,
           userId: request.userId ?? null,
           authSessionId: request.authSessionId,
@@ -849,6 +896,7 @@ export class SubagentRunService {
           maxTurns: effectiveMaxTurns,
           signal,
           providerSessionId: `subagent:${runId}`,
+          beforeProviderRequest: () => this.checkRoute(provider, modelName),
           allowCommentaryFallbackText: true,
           autoCompactionEnabled: request.autoCompactionEnabled ?? true,
           contextLength: request.contextLength,

@@ -40,7 +40,8 @@ export class HyperRouterZaiProvider implements HeadlessProvider {
     const provider = new GLMProvider({
       apiKey,
       ...(process.env.ZAI_BASE_URL ? { baseURL: process.env.ZAI_BASE_URL } : {}),
-      ...(input.think ? { thinking: { type: 'enabled' as const, clear_thinking: false } } : {}),
+      ...(input.think ? { thinking: { type: 'enabled' as const, clear_thinking: false } }
+        : input.think === false ? { thinking: { type: 'disabled' as const } } : {}),
       ...(typeof input.temperature === 'number' ? { rawBody: { temperature: input.temperature } } : {}),
     })
 

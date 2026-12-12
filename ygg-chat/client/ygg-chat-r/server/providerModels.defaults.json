@@ -11,6 +11,7 @@
       { "id": "gpt-6.2-sol", "name": "GPT-6.2-Sol", "description": "GPT-6.2 Sol model." },
       { "id": "gpt-6.1-sol", "name": "GPT-6.1-Sol", "description": "Latest workhorse model for coding and everyday work." },
       { "id": "gpt-6-luna", "name": "GPT-6-Luna", "description": "Fast and efficient GPT-6 model" },
+      { "id": "gpt-6.3-astra", "name": "GPT-6.3-Astra", "description": "GPT-6.3 Astra model." },
       { "id": "gpt-6.2-astra", "name": "GPT-6.2-Astra", "description": "GPT-6.2 Astra model." },
       { "id": "gpt-6-astra", "name": "GPT-6-Astra", "description": "Our most capable model for complex, demanding work." },
       { "id": "gpt-5.6-terra", "name": "GPT-5.6 Terra", "description": "Balanced GPT-5.6 model for everyday work" }

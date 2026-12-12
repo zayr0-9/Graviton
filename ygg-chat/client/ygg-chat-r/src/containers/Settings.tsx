@@ -1,5 +1,10 @@
 import { isHostClient, isNativeShell } from '../platform/clientCapabilities'
+import { isClaudeProvider } from '../../../../shared/claudeProvider'
+import { useSettingsSectionThemeColors } from '../components/SettingsPane/settingsSectionTheme'
 import { ProviderModelSettings } from '../components/SettingsPane/ProviderModelSettings'
+import { SubagentExclusions } from '../components/SettingsPane/SubagentExclusions'
+import { isSubagentExcluded, type SubagentProvider } from '../../../../shared/hostSubagentPreferences'
+import providerCatalog from '../../../../shared/providers.json'
 import type { HostNetworkBinding, HostNetworkBindingStatus } from '../../../../shared/hostNetworkBinding'
 import MatrixBackgroundSettings from '../components/MatrixBackgroundSettings'
 import { HOST_EXECUTION_CHANGED } from '../services/hostExecutionClient'
@@ -491,11 +496,18 @@ const Settings: React.FC = () => {
     ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(effectiveSharedBrowserUrl)}`
     : null
   const subagentProviderForModels = subagentSettings.defaultProvider || providers.currentProvider || 'OpenAI (ChatGPT)'
-  const { data: subagentModelsData } = useModels(subagentProviderForModels)
+  const modelManaged = subagentSettings.selectionMode === 'model_managed'
+  const subagentColors = useSettingsSectionThemeColors()
+  const blockedProviders = subagentSettings.exclusions.flatMap(rule => rule.model === null ? [providerCatalog.providers[rule.provider].name] : [])
+  const selectedProviderId = (Object.keys(providerCatalog.providers) as SubagentProvider[]).find(id =>
+    id === subagentProviderForModels || providerCatalog.providers[id].name === subagentProviderForModels)
+  const providerBlocked = !!selectedProviderId && isSubagentExcluded(subagentSettings.exclusions, selectedProviderId)
+  const { data: subagentModelsData } = useModels(modelManaged || providerBlocked || isClaudeProvider(subagentProviderForModels) ? null : subagentProviderForModels)
   const selectedSubagentModel = subagentModelsData?.models?.find(
     model => model.id === subagentSettings.defaultModel || model.name === subagentSettings.defaultModel
   )
   const selectedSubagentModelValue = selectedSubagentModel?.id || subagentSettings.defaultModel || ''
+  const modelBlocked = (id: string) => !!selectedProviderId && isSubagentExcluded(subagentSettings.exclusions, selectedProviderId, id)
   const defaultChatModePrompt = getDefaultChatModePrompt()
   const selectedChatModePrompt =
     operationModePromptSettings.selectedChatPromptId === DEFAULT_CHAT_MODE_PROMPT_ID
@@ -3326,27 +3338,41 @@ const Settings: React.FC = () => {
           </SettingsSection>
         )}
 
-                {isNativeShell && (
+        {isNativeShell && (
           <SettingsSection
             title='Subagent'
-            description={<>Configure default subagent behavior used by the <code>subagent</code> tool.</>}
-            features={['Provider', 'Model', 'Reasoning', 'Max turns', 'Orchestrator tool calls']}
+            description='Choose how Graviton delegates work.'
+            features={['Model selection', 'Provider', 'Model exclusions', 'Block provider', 'Reasoning', 'Max turns', 'Tool calls', 'Claude bridge']}
           >
             <div className='flex flex-col gap-4'>
+              <div className='flex flex-col gap-2'>
+                <p className='font-medium text-stone-900 dark:text-stone-100' style={{ color: subagentColors?.titleText }}>Model selection</p>
+                <Select
+                  value={subagentSettings.selectionMode}
+                  options={[{ value: 'user_managed', label: 'User managed' }, { value: 'model_managed', label: 'Model managed' }]}
+                  onChange={value => void persistSubagentSettings({ ...subagentSettings,
+                    selectionMode: value === 'model_managed' ? 'model_managed' : 'user_managed' }, 'Subagent selection updated.')}
+                  className='max-w-xs'
+                />
+                {modelManaged && <p className='text-sm text-stone-700 dark:text-stone-300' style={{ color: subagentColors?.bodyText }}>
+                  The parent can choose an allowed provider, model and reasoning level for each task. If it omits the provider, the child follows the calling chat. Provider charges may apply. Your manual choices are saved.
+                </p>}
+              </div>
+              {!modelManaged && <>
               <div className='flex flex-col gap-2'>
                 <div>
                   <p className='text-base font-medium text-stone-900 dark:text-stone-100'>Subagent Provider</p>
                   <p className='text-sm text-stone-500 dark:text-stone-400'>
-                    Provider used when a <code>subagent</code> tool call omits an explicit provider. Leave unset to
-                    follow the current chat provider.
+                    Used for Graviton subagents. Claude Code uses the separate Claude bridge. In Claude chats, select a Graviton provider here.
                   </p>
                 </div>
                 <Select
-                  value={subagentSettings.defaultProvider || ''}
-                  onChange={handleSubagentProviderChange}
+                  value={subagentSettings.defaultProvider || '@inherit'}
+                  disabledOptions={blockedProviders}
+                  onChange={value => handleSubagentProviderChange(value === '@inherit' ? '' : value)}
                   options={[
-                    { value: '', label: 'Follow current chat provider' },
-                    ...providers.providers.map(p => ({ value: p.name, label: p.name })),
+                    { value: '@inherit', label: 'Follow current chat provider' },
+                    ...providers.providers.filter(p => !isClaudeProvider(p.name)).map(p => ({ value: p.name, label: p.name })),
                   ]}
                   placeholder='Follow current chat provider'
                   disabled={providers.providers.length === 0}
@@ -3368,10 +3394,13 @@ const Settings: React.FC = () => {
                   </p>
                 </div>
                 <Select
-                  value={selectedSubagentModelValue}
-                  onChange={handleSubagentModelChange}
+                  value={selectedSubagentModelValue || '@inherit'}
+                  disabled={providerBlocked}
+                  disabledOptions={(subagentModelsData?.models ?? []).map(model => model.id || model.name).filter(modelBlocked)}
+                  onChange={value => handleSubagentModelChange(value === '@inherit' ? '' : value)}
+                  searchBarVisible
                   options={[
-                    { value: '', label: 'Use provider selected/default model' },
+                    { value: '@inherit', label: 'Use provider selected/default model' },
                     ...(selectedSubagentModelValue && !selectedSubagentModel ? [{
                       value: selectedSubagentModelValue, label: `${selectedSubagentModelValue} (not in the catalog)`,
                     }] : []),
@@ -3386,6 +3415,11 @@ const Settings: React.FC = () => {
                 <p className='text-xs text-stone-500 dark:text-stone-400'>
                   Current model list provider: <code>{subagentProviderForModels}</code>.
                 </p>
+                {(providerBlocked || (selectedSubagentModelValue && modelBlocked(selectedSubagentModelValue))) && (
+                  <p role='status' className='text-sm text-stone-800 dark:text-stone-200' style={{ color: subagentColors?.titleText }}>
+                    This selection is blocked. Choose another route or remove the exclusion before delegating.
+                  </p>
+                )}
               </div>
 
               <div className='flex flex-col gap-2 pt-2'>
@@ -3406,6 +3440,9 @@ const Settings: React.FC = () => {
                 />
               </div>
 
+              </>}
+              <SubagentExclusions rules={subagentSettings.exclusions}
+                onSave={exclusions => persistSubagentSettings({ ...subagentSettings, exclusions }, 'Subagent exclusions updated.')} />
               <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between pt-2 pt-2'>
                 <div>
                   <p className='text-base font-medium text-stone-900 dark:text-stone-100'>Subagent Max Turns</p>
@@ -3432,13 +3469,14 @@ const Settings: React.FC = () => {
               <div className='flex items-center justify-between pt-2 pt-2'>
                 <div>
                   <p className='text-base font-medium text-stone-900 dark:text-stone-100'>
-                    Enable Orchestrator Tool Calls
+                    Allow subagent tool calls
                   </p>
                   <p className='text-sm text-stone-500 dark:text-stone-400'>
-                    Controls whether subagents can execute tools at all.
+                    Children inherit eligible tools by default. Turning this off also blocks new Claude agent jobs.
                   </p>
                 </div>
                 <button
+                  type='button' role='switch' aria-checked={subagentSettings.orchestratorEnabled} aria-label='Allow subagent tool calls'
                   onClick={handleSubagentOrchestratorToggle}
                   className={settingsToggleClass(subagentSettings.orchestratorEnabled)}
                 >
@@ -3448,6 +3486,22 @@ const Settings: React.FC = () => {
                 </button>
               </div>
 
+              <div className='flex items-center justify-between gap-4 pt-2'>
+                <div>
+                  <p id='claude-agent-label' className='font-medium text-stone-900 dark:text-stone-100' style={{ color: subagentColors?.titleText }}>Allow Claude agent edits</p>
+                  <p id='claude-agent-details' className='text-sm text-stone-700 dark:text-stone-300' style={{ color: subagentColors?.bodyText }}>
+                    In Agent mode, the Claude bridge can edit workspace files and delegate to native agents outside Graviton undo. Bash also requires Full access and Allow all. Reviews stay read-only.
+                  </p>
+                </div>
+                <button type='button' role='switch' aria-checked={subagentSettings.allowClaudeAgent}
+                  aria-labelledby='claude-agent-label' aria-describedby='claude-agent-details'
+                  onClick={() => void persistSubagentSettings({ ...subagentSettings, allowClaudeAgent: !subagentSettings.allowClaudeAgent }, 'Claude bridge permissions updated.')}
+                  style={subagentColors ? { backgroundColor: subagentSettings.allowClaudeAgent ? subagentColors.primaryButtonBg : subagentColors.buttonBg } : undefined}
+                  className={`${settingsToggleClass(subagentSettings.allowClaudeAgent)} ${subagentSettings.allowClaudeAgent ? 'bg-emerald-700 dark:bg-emerald-700' : 'bg-stone-500 dark:bg-stone-600'}`}>
+                  <span className={settingsToggleKnobClass(subagentSettings.allowClaudeAgent)}
+                    style={subagentColors ? { backgroundColor: subagentSettings.allowClaudeAgent ? subagentColors.primaryButtonText : subagentColors.buttonText } : undefined} />
+                </button>
+              </div>
               <div className='flex flex-col gap-2 pt-2'>
                 <div>
                   <p className='text-base font-medium text-stone-900 dark:text-stone-100'>Subagent System Prompt</p>

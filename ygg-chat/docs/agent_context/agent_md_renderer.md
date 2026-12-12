@@ -341,7 +341,9 @@ Recommended checks after renderer changes:
 
 ## Automated watcher transcript notices
 
-User rows with `meta.kind = watcher_completion` render through
+The primary and parallel chat transcripts omit successful Graviton subagent completion rows before layout. `isSuccessfulSubagentNotice` requires watcher provenance and a completed subagent event header. Results remain in the stored conversation and model context; the composer timeline shows their status. Failures, unavailable results and other watcher notices remain visible.
+
+Other user rows with `meta.kind = watcher_completion` render through
 `WatcherCompletionNotice`, not the tinted user bubble. It shares
 `CompactMessageNotice` chrome with `SummarisedMessage` (h-8, text-xs, muted
 light/dark/custom-theme text). The visible label shows outcome, watch kind and

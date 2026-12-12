@@ -1,17 +1,23 @@
+import type { ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { SubagentRunView, SubagentTranscript } from './SubagentTranscript'
+import { SubagentRunView, SubagentTranscript, SubagentTranscriptModal } from './SubagentTranscript'
 import { subagentPreviewRows } from './subagentPreviewRows'
 
-vi.mock('boxicons', () => ({}))
-vi.mock('../../hooks/useQueries', () => ({ useSubagentByToolCall: vi.fn() }))
+const state = vi.hoisted(() => ({
+  enabled: false, dark: false,
+  query: {} as { data?: { runs: unknown[] }; isLoading?: boolean; isError?: boolean; error?: Error },
+}))
+vi.mock('react-dom', async importOriginal => ({ ...await importOriginal<typeof import('react-dom')>(), createPortal: (content: ReactNode) => content }))
+vi.mock('../../hooks/useQueries', () => ({ useSubagentByToolCall: () => state.query }))
 vi.mock('../../utils/api', () => ({ buildLocalApiUrl: vi.fn() }))
 vi.mock('../../hooks/redux', () => ({ useAppSelector: (select: (state: object) => unknown) => select({}) }))
 vi.mock('../ChatMessage/ChatMessage', () => ({ ChatMessage: ({ role, content, contentBlocks, readOnly, groupToolReasoningRuns }: any) =>
   <p data-role={role} data-preview={readOnly && groupToolReasoningRuns}>{contentBlocks.length ? contentBlocks.map((b: any) => b.content ?? b.name).join(' ') : content}</p> }))
 vi.mock('../ThemeManager/themeConfig', async importOriginal => {
   const actual = await importOriginal<typeof import('../ThemeManager/themeConfig')>()
-  return { ...actual, useCustomChatTheme: () => ({ enabled: false, theme: actual.createDefaultCustomChatTheme() }), useHtmlDarkMode: () => false }
+  return { ...actual, useCustomChatTheme: () => ({ enabled: state.enabled, theme: actual.createDefaultCustomChatTheme() }), useHtmlDarkMode: () => state.dark }
 })
 
 describe('subagent steering transcript', () => {
@@ -59,5 +65,55 @@ describe('subagent run cards', () => {
     expect(html).not.toContain('Open chat')
     const done = renderToStaticMarkup(<SubagentTranscript runs={runs} live={{ runId: 'b', text: 'Live reply', reasoning: '', done: true }} />)
     expect(done).not.toContain('Live reply')
+  })
+})
+
+
+describe('subagent transcript modal', () => {
+  const queryClient = new QueryClient()
+  function renderModal(query: typeof state.query, { dark = false, enabled = false, open = true } = {}) {
+    Object.assign(state, { query, dark, enabled })
+    vi.stubGlobal('document', { body: {} })
+    try {
+      return renderToStaticMarkup(<QueryClientProvider client={queryClient}>
+        <SubagentTranscriptModal toolCallId={open ? 'tool-call' : null} onClose={() => {}} />
+      </QueryClientProvider>)
+    } finally {
+      vi.unstubAllGlobals()
+      Object.assign(state, { query: {}, dark: false, enabled: false })
+    }
+  }
+
+  it('renders a named dialog with an accessible close control and a scrollable transcript only while open', () => {
+    const html = renderModal({ isLoading: true })
+    expect(html).toMatch(/role="dialog" aria-modal="true" aria-labelledby="([^"]+)".*<h2 id="\1"[^>]*>Subagent transcript<\/h2>/)
+    expect(html).toContain('aria-label="Close subagent transcript" title="Close subagent transcript"')
+    expect(html).toContain('rounded-full')
+    expect(html).toContain('role="region" aria-label="Transcript messages" tabindex="0"')
+    expect(html).toMatch(/class="thin-scrollbar [^"]+overflow-y-auto/)
+    expect(html).toContain('Loading transcript…')
+    expect(renderModal({}, { open: false })).toBe('')
+  })
+
+  it.each([false, true])('uses the themed shell, cards and controls (dark mode: %s)', dark => {
+    const html = renderModal({ data: { runs: [{ id: 'a', status: 'running' }, { id: 'b', status: 'completed' }] } }, { dark, enabled: true })
+    expect(html).toContain('background-color:rgba(0, 0, 0, 0.5)')
+    expect(html).toContain(`background-color:rgb(from ${dark ? 'rgba(23, 23, 23, 0.2)' : 'rgba(255, 255, 255, 0.7)'} r g b / max(alpha, 0.94))`)
+    expect(html).toContain(`--agents-grid-idle-bg:${dark ? 'rgba(23, 23, 23, 0.3)' : 'rgba(250, 250, 250, 0.8)'}`)
+    expect(html).toContain('background-color:var(--agents-grid-streaming-bg)')
+    expect(html).toContain('background-color:var(--agents-grid-idle-bg)')
+    expect(html).toContain(`color:${dark ? '#e5e5e5' : '#404040'}`)
+    expect(html).toContain(`color:${dark ? '#a7f3d0' : '#047857'}`)
+    expect(html).toContain('Subagent transcript (2)')
+    expect(html).toContain('motion-safe:animate-pulse')
+    expect(html).toContain('Live</span>')
+  })
+
+  it('keeps empty and error states distinct', () => {
+    expect(renderModal({})).toContain('No subagent transcript found for this tool call.')
+    const failed = renderModal({ isError: true, error: new Error('Request failed') })
+    expect(failed).toContain('role="alert"')
+    expect(failed).toContain('Failed to load transcript: Request failed')
+    expect(failed).not.toContain('No subagent transcript found')
   })
 })

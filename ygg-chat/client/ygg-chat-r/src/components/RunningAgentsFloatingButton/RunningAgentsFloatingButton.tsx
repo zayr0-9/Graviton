@@ -394,10 +394,11 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
   const collapsedForks = useAppSelector(state => state.runningAgentsUi.collapsedForks)
   const branchDebugQuery = useConversationBranchDebugData(codexDevLogsEnabled ? currentConversationId : null)
   const headerTargets = useAgentsHeader()
-  const headerMode = !windowMode && Boolean(onChatRoute && headerTargets.launcher?.isConnected)
+  const titleBar = windowMode ? null : headerTargets.titleBar
+  const headerMode = !windowMode && !titleBar && Boolean(onChatRoute && headerTargets.launcher?.isConnected)
   const compactTriggerRef = useRef<HTMLButtonElement>(null)
   const [gridOrderMode, setGridOrderMode] = useState(readAgentGridOrderMode)
-  const pillResize = useAgentsPillResize(expanded, className, !headerMode && !windowMode)
+  const pillResize = useAgentsPillResize(expanded, className, !headerMode && !windowMode, Boolean(titleBar))
   const [selectedRun, setSelectedRun] = useState<AgentStreamListItem | null>(null)
   const [previewWholeFork, setPreviewWholeFork] = useState(false)
   const [groupPreviewSteps, setGroupPreviewSteps] = useState(() => {
@@ -442,6 +443,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
     }
   }, [compactPermission?.decision.streamId, compactPermission?.decision.toolCallId, compactPermission?.decision.kind])
   const hasCompactPermission = Boolean(compactPermission)
+  const panelClosed = Boolean(titleBar && !expanded && !compactPermission)
   const reviewPendingPermissions = () => {
     setSelectedRun(null)
     setExpanded(true)
@@ -463,7 +465,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
   // both dimensions, including a saved user size, without layout transforms.
   useLayoutEffect(() => {
     const content = contentRef.current
-    if (!content || headerMode || windowMode) return
+    if (!content || headerMode || windowMode || panelClosed) return
     const measure = () => {
       const rect = content.getBoundingClientRect()
       const width = rect.width + 2
@@ -474,7 +476,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
     const observer = new ResizeObserver(measure)
     observer.observe(content)
     return () => observer.disconnect()
-  }, [expanded, gridBody, shownNotification, hasCompactPermission, pillResize.size?.width, pillResize.size?.height, headerMode, windowMode])
+  }, [expanded, gridBody, shownNotification, hasCompactPermission, pillResize.size?.width, pillResize.size?.height, headerMode, windowMode, panelClosed])
 
   const seenNotificationIdsRef = useRef<Set<string>>(new Set())
   const notificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -716,6 +718,35 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
 
   return (
     <>
+      {titleBar && createPortal(
+        <button
+          ref={compactTriggerRef}
+          type='button'
+          aria-label={ariaLabel}
+          aria-expanded={expanded}
+          title={shownNotification ? [shownNotification.title, shownNotification.description].filter(Boolean).join(' — ') : ariaLabel}
+          data-notice={Boolean(shownNotification) || undefined}
+          data-count={Boolean(pendingPermissions.length || activeCountLabel) || undefined}
+          onClick={() => shownNotification ? openNotification(shownNotification) : !expanded && pendingPermissions.length ? reviewPendingPermissions() : toggleExpanded()}
+          className='t-resize flex cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-full border border-neutral-200/60 bg-white/75 px-2 text-xs font-medium text-neutral-800 backdrop-blur-2xl hover:brightness-95 focus-visible:outline-2 focus-visible:outline-current dark:border-neutral-700/55 dark:bg-yBlack-900/75 dark:text-neutral-100 dark:hover:brightness-110'
+          style={floatingShellStyle}
+        >
+          {shownNotification ? <>
+            <span aria-hidden='true' className='flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-200' style={floatingAccentBadgeStyle}>
+              <i className='bx bx-check text-sm' />
+            </span>
+            <span role='status' className='min-w-0 flex-1 text-left'>
+              <span className='block truncate font-semibold leading-[15px]'>{shownNotification.title}</span>
+              {shownNotification.description && <span className='block truncate text-[11px] leading-[13px]'>{shownNotification.description}</span>}
+            </span>
+          </> : <>
+            <span aria-hidden='true' className={`h-2 w-2 shrink-0 rounded-full ${statusTone}`} style={floatingStatusDotStyle} />
+            <span className='truncate'>{compactLabel}</span>
+            {(pendingPermissions.length > 0 || activeCountLabel) && <span className='rounded-full bg-neutral-900 px-1.5 text-[10px] text-white dark:bg-neutral-100 dark:text-neutral-900' style={pendingPermissions.length ? floatingAccentBadgeStyle : floatingBadgeStyle}>
+              {pendingPermissions.length || activeCountLabel}
+            </span>}
+          </>}
+        </button>, titleBar)}
       {headerMode && headerTargets.launcher && createPortal(<button ref={compactTriggerRef} type='button' className='quiet-icon relative' style={floatingControlButtonStyle}
         title={ariaLabel} aria-label={ariaLabel} aria-expanded={expanded} onClick={() => shownNotification ? openNotification(shownNotification) : !expanded && pendingPermissions.length ? reviewPendingPermissions() : toggleExpanded()}>
         <Bot size={20} /><span className={`absolute right-1 top-1 h-2 w-2 rounded-full ${statusTone}`} style={floatingStatusDotStyle} />
@@ -739,13 +770,15 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
       ref={pillResize.shellRef}
       hidden={headerMode && !expanded}
       data-quiet-panel={headerMode || undefined}
+      data-titlebar-panel={Boolean(titleBar) || undefined}
+      inert={panelClosed}
       role={headerMode ? 'dialog' : undefined}
       aria-label={headerMode ? 'Running agents' : undefined}
-      className={windowMode ? 'agents-window fixed inset-0' : `t-resize agents-pill fixed z-[1500] ${className}`}
+      className={windowMode ? 'agents-window fixed inset-0' : `t-resize agents-pill fixed z-[1500] ${titleBar ? '' : className}`}
       data-dragging={pillResize.dragging}
       style={windowMode ? undefined : {
-        width: shellSize?.width,
-        height: shellSize?.height,
+        width: panelClosed ? 0 : shellSize?.width,
+        height: panelClosed ? 0 : shellSize?.height,
         maxHeight: expanded && !headerMode ? pillResize.limits.height : undefined,
       }}
       >
@@ -754,8 +787,8 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
         onClick={event => event.stopPropagation()}
         aria-label='Resize agents panel. Arrow keys resize; Shift resizes faster; Home resets.'
         title='Drag to resize · Double-click to reset'
-        className='absolute -left-1 -top-1 z-20 flex h-8 w-8 touch-none select-none items-center justify-center rounded-full bg-white/90 text-neutral-500 backdrop-blur hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 dark:bg-neutral-800/90 dark:text-neutral-400 dark:hover:text-white'
-        style={{ cursor: 'nwse-resize', ...floatingControlButtonStyle }}>
+        className={`absolute -left-1 ${titleBar ? '-bottom-1 cursor-nesw-resize' : '-top-1 cursor-nwse-resize'} z-20 flex h-8 w-8 touch-none select-none items-center justify-center rounded-full bg-white/90 text-neutral-500 backdrop-blur hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 dark:bg-neutral-800/90 dark:text-neutral-400 dark:hover:text-white`}
+        style={floatingControlButtonStyle}>
         <Expand size={14} strokeWidth={2.25} aria-hidden='true' />
       </button>}
       <div
@@ -765,11 +798,14 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
         style={floatingShellStyle}
       >
         <div ref={contentRef} className={windowMode ? 'relative flex h-full w-full flex-col' : 'relative'}
-          style={windowMode ? undefined : { width: compactPermission ? 'min(24rem, calc(100vw - 4.5rem))' : expanded && pillResize.size ? pillResize.size.width - 2 : expanded && gridBody ? Math.min(1000, pillResize.limits.width - 2) : 'max-content' }}>
+          style={windowMode ? undefined : {
+            width: compactPermission ? 'min(24rem, calc(100vw - 4.5rem))' : expanded && pillResize.size ? pillResize.size.width - 2 : expanded && gridBody ? Math.min(1000, pillResize.limits.width - 2) : 'max-content',
+            maxWidth: titleBar && expanded ? pillResize.limits.width - 2 : undefined,
+          }}>
           <div
             ref={pillResize.headerRef}
             onClick={toggleExpanded}
-            className={`relative flex w-full ${windowMode ? '' : 'cursor-pointer'} items-center justify-between gap-1.5 p-1.5 outline-none transition-colors ${
+            className={`relative flex w-full ${windowMode ? '' : 'cursor-pointer'} ${titleBar ? 'flex-wrap' : ''} items-center justify-between gap-1.5 p-1.5 outline-none transition-colors ${
               customThemeEnabled
                 ? 'hover:bg-[var(--running-agents-floating-hover-bg)] dark:hover:bg-[var(--running-agents-floating-hover-bg)]'
                 : 'hover:bg-neutral-100/45 dark:hover:bg-neutral-800/35'
@@ -788,13 +824,13 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
                     style={floatingControlButtonStyle} aria-label={`Next permission, ${compactIndex + 1} of ${pendingPermissions.length}`}>
                     {compactIndex + 1}/{pendingPermissions.length} · Next
                   </button>}
-                  <button ref={compactTriggerRef} type='button' aria-expanded={false} aria-label='Expand agents'
+                  <button ref={titleBar ? undefined : compactTriggerRef} type='button' aria-expanded={false} aria-label='Expand agents'
                     onClick={event => { event.stopPropagation(); reviewPendingPermissions() }}
                     className={`${cardIconButtonClass} h-9 w-9`} style={floatingControlButtonStyle} title='Expand agents'>
                     <Expand size={16} aria-hidden='true' />
                   </button>
                 </div>
-              ) : shownNotification ? (
+              ) : !titleBar && shownNotification ? (
                 <button
                   key={`notification-${shownNotification.id}`}
                   type='button'
@@ -836,7 +872,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
               ) : (
                 <button
                   key='agent-compact'
-                  ref={!headerMode ? compactTriggerRef : undefined}
+                  ref={!headerMode && !titleBar ? compactTriggerRef : undefined}
                   type='button'
                   onClick={event => {
                     event.stopPropagation()
@@ -859,7 +895,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
                   </span>
 
                   <span className='min-w-0 text-left'>
-                    <span className='block whitespace-nowrap tracking-[-0.01em]' style={floatingPrimaryTextStyle}>
+                    <span className='block whitespace-nowrap' style={floatingPrimaryTextStyle}>
                       {compactLabel}
                     </span>
                     {expanded && (
@@ -888,7 +924,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
               {expanded ? (
                 <div
                   key='expanded-actions'
-                  className='flex shrink-0 items-center gap-1.5'
+                  className={`flex items-center gap-1.5 ${titleBar ? 'ml-auto flex-wrap justify-end' : 'shrink-0'}`}
                 >
                   {hasPermissionsOutsidePreview && <button type='button' aria-label='Review other pending permissions' title='Review other pending permissions'
                     onClick={event => { event.stopPropagation(); reviewPendingPermissions() }}
@@ -997,7 +1033,7 @@ export const RunningAgentsFloatingButton: React.FC<RunningAgentsFloatingButtonPr
                 className={`overflow-hidden border-t border-neutral-200/70 dark:border-neutral-800/80 ${windowMode ? 'min-h-0 w-full flex-1' : ''}`}
                 style={windowMode ? floatingDividerStyle : { ...floatingDividerStyle,
                   height: pillResize.size ? Math.max(0, pillResize.size.height - pillResize.headerHeight - 2) : gridBody ? Math.min(600, Math.max(0, pillResize.limits.height - pillResize.headerHeight - 2)) : undefined,
-                  width: pillResize.size || gridBody ? '100%' : `min(22rem,${pillResize.limits.width}px)`,
+                  width: pillResize.size || gridBody ? '100%' : `min(22rem,${pillResize.limits.width - 2}px)`,
                   maxHeight: Math.max(0, pillResize.limits.height - pillResize.headerHeight - 2),
                 }}
               >

@@ -1,5 +1,5 @@
-// Subagent Tool Settings Storage
-// Persists subagent configuration to localStorage
+// Host-owned preferences with a legacy localStorage fallback.
+import { DEFAULT_HOST_SUBAGENT_PREFERENCES, validateHostSubagentPreferences, type HostSubagentPreferences } from '../../../../shared/hostSubagentPreferences'
 
 import { getHostExecutionPreferences, getHostExecutionRevision, saveHostExecutionPreference } from '../services/hostExecutionClient'
 const BASE_REVISION = Symbol('subagent-base-revision')
@@ -9,14 +9,8 @@ export const SUBAGENT_TOOL_SETTINGS_CHANGE_EVENT = 'ygg-subagent-tool-settings-c
 export const SUBAGENT_REASONING_EFFORT_OPTIONS = ['low', 'medium', 'high', 'xhigh'] as const
 export type SubagentReasoningEffort = (typeof SUBAGENT_REASONING_EFFORT_OPTIONS)[number]
 
-export interface SubagentToolSettings {
+export interface SubagentToolSettings extends HostSubagentPreferences {
   [BASE_REVISION]?: number
-  enabledTools: string[] // Tool names enabled for subagent when orchestratorMode=false
-  orchestratorEnabled: boolean // Whether subagent can use tools (orchestrator mode)
-  defaultProvider: string | null // Provider used by subagents; null follows the current chat provider
-  defaultModel: string | null // Model used by subagents; null follows the selected/default model for the resolved provider
-  maxTurns: number // Maximum model/tool loop turns for one subagent invocation
-  reasoningEffort: SubagentReasoningEffort // OpenAI ChatGPT reasoning effort for subagent runs
 }
 
 export const DEFAULT_SUBAGENT_MAX_TURNS = 120
@@ -33,37 +27,14 @@ const normalizeMaxTurns = (value: unknown): number => {
   return Math.floor(parsed)
 }
 
-// Default configuration for non-orchestrator mode
-export const DEFAULT_SUBAGENT_TOOLS = [
-  'read_file',
-  'read_files',
-  'glob',
-  'ripgrep',
-  'browse_web',
-  'brave_search',
-  'edit_file',
-  'multi_edit',
-  'multi_call',
-  'create_file',
-  'delete_file',
-  'bash',
-]
-
-const DEFAULT_SETTINGS: SubagentToolSettings = {
-  enabledTools: DEFAULT_SUBAGENT_TOOLS,
-  orchestratorEnabled: true, // Subagent can use tools by default
-  defaultProvider: null,
-  defaultModel: null,
-  maxTurns: DEFAULT_SUBAGENT_MAX_TURNS,
-  reasoningEffort: DEFAULT_SUBAGENT_REASONING_EFFORT,
-}
+const DEFAULT_SETTINGS = DEFAULT_HOST_SUBAGENT_PREFERENCES
 
 /**
  * Load subagent tool settings from localStorage
  */
 export function loadSubagentToolSettings(): SubagentToolSettings {
   const host = getHostExecutionPreferences()
-  if (host) return { ...host.subagent, enabledTools: [...host.subagent.enabledTools], [BASE_REVISION]: getHostExecutionRevision('subagent') }
+  if (host) return { ...host.subagent, exclusions: host.subagent.exclusions ?? [], enabledTools: [...host.subagent.enabledTools], [BASE_REVISION]: getHostExecutionRevision('subagent') }
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
     if (!stored) return { ...DEFAULT_SETTINGS }
@@ -75,14 +46,17 @@ export function loadSubagentToolSettings(): SubagentToolSettings {
       ? parsed.defaultModel.trim()
       : null
 
-    return {
+    return validateHostSubagentPreferences({
+      selectionMode: parsed.selectionMode ?? DEFAULT_SETTINGS.selectionMode,
+      allowClaudeAgent: false,
+      exclusions: parsed.exclusions ?? [],
       enabledTools: parsed.enabledTools ?? DEFAULT_SETTINGS.enabledTools,
       orchestratorEnabled: parsed.orchestratorEnabled ?? DEFAULT_SETTINGS.orchestratorEnabled,
       defaultProvider,
       defaultModel,
       maxTurns: normalizeMaxTurns(parsed.maxTurns ?? DEFAULT_SETTINGS.maxTurns),
       reasoningEffort: normalizeReasoningEffort(parsed.reasoningEffort),
-    }
+    })
   } catch {
     return { ...DEFAULT_SETTINGS }
   }

@@ -196,6 +196,8 @@ export interface ToolLoopRunInput {
   provider: string
   /** Main-run accounting only; excludes tools, hooks, and compaction calls. */
   onModelRequest?: (measurement: ModelRequestMeasurement) => void
+  /** Recheck delegation policy before each attempt, including retries and compaction. */
+  beforeProviderRequest?: () => void
   operation?: 'send' | 'repeat' | 'branch' | 'edit-branch'
   modelName: string
   conversationId: string
@@ -973,6 +975,7 @@ export class ToolLoopService {
     // and thrown only once retries are exhausted (or immediately when disabled /
     // the error is not transient). for(;;) exits only via return or throw.
     for (let attempt = 1; ; attempt++) {
+      input.beforeProviderRequest?.()
       let streamedTextDuringTurn = false
       let streamedReasoningDuringTurn = false
       const streamedPartial: ProviderPartialOutput = {

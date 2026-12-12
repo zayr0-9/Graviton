@@ -1,6 +1,6 @@
 import { createNativeHostSessionInstaller } from './nativeHostSession.js'
 import { TerminalService } from '../server/terminal/terminalService.js'
-import { readHostExecutionPreferences, saveHostExecutionPreferences, importHostExecutionPreferences } from '../server/hostExecutionStore.js'
+import { changesDelegationPermissions, readHostExecutionPreferences, saveHostExecutionPreferences, importHostExecutionPreferences } from '../server/hostExecutionStore.js'
 import { getHostPromptStore } from '../server/hostPromptStore.js'
 import { ensureProviderModelsFile } from '../server/providerModelRegistry.js'
 import { getAuthManager, publicAuthState, disconnectAuth, importLegacyRenderer } from '../server/auth/runtime.js'
@@ -1372,6 +1372,12 @@ function promptHandle(channel: string, handler: (...args: any[]) => any): void {
 }
 promptHandle('execution-preferences:read', () => readHostExecutionPreferences())
 promptHandle('execution-preferences:save', (event, request) => {
+  const child = request?.patch?.subagent
+  if (child && event.sender !== mainWindow?.webContents) {
+    if (changesDelegationPermissions(child)) {
+      throw new Error('Enable delegation permissions in the main Graviton window.')
+    }
+  }
   if (request?.patch && Object.hasOwn(request.patch, 'allowClaudeNativeHooks') && event.sender !== mainWindow?.webContents) {
     throw new Error('Change Claude Code hook permissions in the main Graviton window.')
   }

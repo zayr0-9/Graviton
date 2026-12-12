@@ -43,11 +43,13 @@ function buildSubagentStreamRequest(body: any): HeadlessSubagentStreamRequest {
           ? body.model.trim()
           : 'gpt-5.6-sol',
     tools: normalizeToolNames(body?.tools),
+    disallowedTools: normalizeToolNames(body?.excludeTools),
+    think: typeof body?.think === 'boolean' ? body.think : undefined,
     maxTurns: typeof body?.maxTurns === 'number' ? body.maxTurns : undefined,
     temperature: typeof body?.temperature === 'number' ? body.temperature : undefined,
     serviceTier: (body?.serviceTier ?? body?.service_tier) === 'priority' ? 'priority' : undefined,
     reasoningEffort:
-      body?.reasoningEffort === 'low' || body?.reasoningEffort === 'medium' || body?.reasoningEffort === 'high' || body?.reasoningEffort === 'xhigh'
+      body?.reasoningEffort === 'low' || body?.reasoningEffort === 'medium' || body?.reasoningEffort === 'high' || body?.reasoningEffort === 'xhigh' || body?.reasoningEffort === 'max'
         ? body.reasoningEffort
         : undefined,
     operationMode: body?.operationMode === 'plan' || body?.operation_mode === 'plan' ? 'plan' : 'execute',

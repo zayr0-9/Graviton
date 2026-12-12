@@ -11,6 +11,9 @@ import { withToolAccess } from '../toolAccessContext.js'
 import { BUILTIN_TOOL_DEFINITIONS } from '../../../../shared/builtinToolDefinitions.js'
 import { assertToolAllowedWithoutAutoApprove, requiresAgentMode } from '../../../../shared/operationModeToolPolicy.js'
 
+const policy = vi.hoisted(() => ({ rules: [] as import('../../../../shared/hostSubagentPreferences').SubagentExclusion[] }))
+vi.mock('../hostExecutionStore.js', () => ({ readSubagentExclusions: () => policy.rules }))
+
 class FakeChild extends EventEmitter {
   stdin = new PassThrough()
   stdout = new PassThrough()
@@ -31,6 +34,7 @@ describe('claude_bridge', () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-bridge-'))
+    policy.rules = []
     children = []
     launch = vi.fn(() => { const child = new FakeChild(); children.push(child); return child })
     bridge = new ClaudeBridge(() => directory, launch as unknown as typeof spawn, () => '/fake/claude', new ClaudeSessionStore(() => path.join(directory, 'claude-config')))
@@ -298,9 +302,72 @@ describe('claude_bridge', () => {
     children[0].reply(id)
   })
 
+  it('filters discovery, prevents alias bypass and rechecks the persisted model on every launch', async () => {
+    const blocked = 'claude-opus-5-5'
+    const allowed = 'claude-sonnet-5-5'
+    const session = await bridge.execute({ action: 'start', model: blocked }, context)
+    policy.rules = [{ provider: 'claude', model: blocked }]
+    const result = await bridge.execute({ action: 'models' }, context)
+    expect(result.models.map((entry: any) => entry.model)).toContain(allowed)
+    expect(result.models.map((entry: any) => entry.model)).not.toContain(blocked)
+    for (const model of [blocked, 'opus', 'default', 'best', undefined]) {
+      expect(await bridge.execute({ action: 'start', model, message: 'check' }, context)).toMatchObject({ success: false, code: 'subagent_excluded' })
+    }
+    for (const action of ['send', 'resume'] as const) {
+      expect(await bridge.execute({ action, sessionId: session.sessionId, message: 'check' }, context)).toMatchObject({ success: false, code: 'subagent_excluded' })
+    }
+    expect(launch).not.toHaveBeenCalled()
+    const agent = { ...context, operationMode: 'execute' as const, agentPolicy: () => ({ maxTurns: 12, shell: false }) }
+    const started = await bridge.execute({ action: 'start', mode: 'agent', model: allowed, message: 'test' }, agent)
+    expect(started.success).toBe(true)
+    expect(launch.mock.calls[0][1]).toContain('Read,Glob,Grep,Edit,Write')
+    expect(launch.mock.calls[0][1]).toContain('Bash,PowerShell,Agent,Task,Workflow')
+    children[0].reply(started.sessionId)
+    policy.rules = [{ provider: 'claude', model: null }]
+    expect((await bridge.execute({ action: 'models' }, context)).models).toEqual([])
+    expect((await bridge.execute({ action: 'start', model: allowed, message: 'x' }, context)).success).toBe(false)
+    expect((await bridge.execute({ action: 'status', sessionId: started.sessionId }, context)).success).toBe(true)
+    expect(launch).toHaveBeenCalledOnce()
+  })
+
   it('allows read-only review in Chat mode but gates unattended external delegation', () => {
     expect(requiresAgentMode({ name: 'claude_bridge' }, 'plan')).toBe(false)
     expect(() => assertToolAllowedWithoutAutoApprove({ name: 'claude_bridge' })).toThrow('requires auto-approve')
+  })
+
+  it('requires explicit host-authorized agent turns and keeps reviews immutable', async () => {
+    const agent = { ...context, operationMode: 'execute' as const, agentPolicy: () => ({ maxTurns: 12, shell: false }) }
+    const start = { action: 'start' as const, mode: 'agent' as const, message: 'Implement', effort: 'xhigh' as const }
+    expect(requiresAgentMode({ name: 'claude_bridge', arguments: JSON.stringify(start) }, 'plan')).toBe(true)
+    for (const ctx of [context, { ...context, operationMode: 'execute' as const }, { ...agent, operationMode: 'plan' as const }]) {
+      expect(await bridge.execute(start, ctx)).toMatchObject({ success: false })
+    }
+    expect(await bridge.execute({ ...start, shell: true }, agent)).toMatchObject({ success: false })
+    expect(await bridge.execute({ ...start, effort: 'bogus' as any }, agent)).toMatchObject({ success: false })
+    const review = await bridge.execute({ action: 'start' }, agent)
+    expect(await bridge.execute({ ...start, action: 'send', sessionId: review.sessionId }, agent)).toMatchObject({ success: false })
+    const id = '99999999-1111-4111-8111-111111111111'
+    external(id, 'External')
+    for (const action of ['fork', 'resume'] as const) expect(await bridge.execute({ ...start, action, sessionId: id }, agent)).toMatchObject({ success: false })
+    expect(launch).not.toHaveBeenCalled()
+    const first = await bridge.execute(start, agent)
+    expect(first).toMatchObject({ mode: 'agent', effort: 'xhigh', job: { status: 'running' } })
+    const [, args, options] = launch.mock.calls[0]
+    expect(args).toEqual(expect.arrayContaining(['--restricted', '--max-turns', '12', '--effort', 'xhigh', 'Read,Glob,Grep,Edit,Write,Agent', '--disallowedTools', 'Bash,PowerShell', '--strict-mcp-config', 'dontAsk']))
+    expect(options.shell).toBe(false)
+    expect(options.env).not.toHaveProperty('NODE_OPTIONS')
+    children[0].reply(first.sessionId)
+    const send = { action: 'send' as const, sessionId: first.sessionId, message: 'Continue' }
+    expect(await bridge.execute(send, agent)).toMatchObject({ success: false })
+    expect(await bridge.execute({ ...send, mode: 'agent' }, context)).toMatchObject({ success: false })
+    expect(await bridge.execute({ ...send, mode: 'agent' }, { ...agent, agentPolicy: () => { throw new Error('revoked') } })).toMatchObject({ success: false })
+    expect(launch).toHaveBeenCalledTimes(1)
+    await bridge.execute({ ...send, mode: 'agent', shell: true }, { ...agent, agentPolicy: () => ({ maxTurns: 5, shell: true }) })
+    expect(launch.mock.calls[1][1]).toEqual(expect.arrayContaining(['--resume', '--effort', 'xhigh', 'Read,Glob,Grep,Edit,Write,Agent,Bash']))
+    children[1].reply(first.sessionId)
+    await bridge.execute({ ...send, mode: 'agent' }, agent)
+    expect(launch.mock.calls[2][1]).toContain('Bash,PowerShell')
+    children[2].reply(first.sessionId)
   })
 
   it('publishes an enabled built-in schema', () => {

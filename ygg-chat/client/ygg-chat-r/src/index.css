@@ -48,6 +48,22 @@
   --ygg-motion-duration-layout: 260ms;
 }
 
+/* Fill the input or its shell, leaving adjacent buttons their own focus indicators. */
+.cloud-text-field {
+  background-color: var(--cloud-field);
+  color: inherit;
+}
+
+.cloud-text-field:focus,
+.cloud-text-field:has(> input:focus) {
+  background-color: color-mix(in srgb, var(--cloud-active-text) 16%, var(--cloud-active-bg));
+}
+
+.cloud-text-field::placeholder,
+.cloud-text-field > input::placeholder {
+  color: color-mix(in srgb, currentColor 75%, transparent);
+}
+
 .reveal {
   opacity: 0;
   transform: translateY(24px);

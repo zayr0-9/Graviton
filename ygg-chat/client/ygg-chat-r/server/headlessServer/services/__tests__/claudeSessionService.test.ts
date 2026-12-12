@@ -56,6 +56,21 @@ describe('Claude native session backend', () => {
     expect(f.sessions.reserve).not.toHaveBeenCalled()
   })
 
+  it('keeps the Claude parent available but denies opaque native worker launches with Claude exclusions', async () => {
+    const f = fixture([assistant(), success])
+    f.input.request.subagentDefaults = { exclusions: [{ provider: 'claude', model: 'claude-opus-5-5' }] }
+    f.broker.initSession('stream', { autoApproveAll: true })
+    await f.service.run(f.input)
+    const options = f.sdk.query.mock.calls[0][0].options
+    const guard = options.hooks.PreToolUse.at(-1).hooks[0]
+    for (const tool_name of ['Agent', 'Task', 'Workflow']) {
+      const result = await guard({ hook_event_name: 'PreToolUse', tool_name, tool_input: {} })
+      expect(result.hookSpecificOutput.permissionDecision).toBe('deny')
+      expect((await options.canUseTool(tool_name, {}, { signal: new AbortController().signal })).behavior).toBe('deny')
+    }
+    expect(await guard({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: {} })).toEqual({})
+  })
+
   it('uses Claude tools and transcript, projects a completed response and records checkpoint', async () => {
     const f = fixture([assistant(), success])
     const final = await f.service.run(f.input)
