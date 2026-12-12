@@ -1732,7 +1732,7 @@ const SideBar: React.FC<SideBarProps> = ({
                 dropdownZIndex={enableMiniHoverPreview ? 1301 : 50}
                 inputRounding='full'
                 fillViewport
-                inputClassName='border-0 bg-white/55 px-4 py-2.5 text-neutral-800 placeholder:text-neutral-500 shadow-none outline-none focus:border-transparent focus:ring-2 focus:ring-blue-400/50 dark:border-0 dark:bg-white/10 dark:text-neutral-100 dark:placeholder:text-neutral-400 dark:focus:border-transparent dark:focus:ring-orange-400/40'
+                inputClassName='cloud-text-field border-0 px-4 py-2.5 outline-none'
               />
             </div>
             <div className='px-2 pb-2'>

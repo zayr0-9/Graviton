@@ -127,7 +127,7 @@ async function readOverrides(file: string): Promise<Overrides> {
 
 const getFilePath = (dataDir: string) => path.join(dataDir, '.ygg', FILE_NAME)
 
-/** Initialize only on explicit desktop action; do not overwrite an edited file. */
+/** Initialize at host startup or when opening the file; never overwrite an existing file. */
 export async function ensureProviderModelsFile(dataDir: string): Promise<string> {
   const file = getFilePath(dataDir)
   const folder = path.dirname(file)

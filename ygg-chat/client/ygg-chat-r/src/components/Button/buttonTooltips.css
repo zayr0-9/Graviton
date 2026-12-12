@@ -1,0 +1,18 @@
+.app-button-tooltip {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 2100;
+  width: max-content;
+  max-width: min(20rem, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  margin: 0;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  border: 0;
+  border-radius: 10px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.35;
+  user-select: none;
+}

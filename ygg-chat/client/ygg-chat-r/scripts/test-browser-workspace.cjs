@@ -28,7 +28,7 @@ if (!process.versions.electron) {
     const plainPath = '/fixtures/workspace/plain.txt'
     const readmeMarkdown = '# Workspace readme\n\nRead **the guide**: [Open guide](./guide.md).\n\n| Key | Value |\n| --- | --- |\n| Mode | Preview |'
     const fileContents = new Map([[readmePath, readmeMarkdown], [guidePath, '# Linked guide'], [plainPath, 'Plain text fixture']])
-    const fileReads = []; const fileWrites = []; const terminalCreates = []
+    const fileReads = []; const fileWrites = []; const terminalCreates = []; let terminalKills = 0
     if (rightBarOnly) {
       conversation.cwd = '/fixtures/workspace'
       conversation.research_note = noteMarkdown
@@ -56,6 +56,30 @@ if (!process.versions.electron) {
         fileContents.set(req.body.path, req.body.content)
         res.json({ saved: true, contentHash: 'fixture-saved-hash' })
       })
+      let staged = false
+      const gitFile = { path: plainPath, relativePath: 'plain.txt', displayPath: 'plain.txt', code: 'M', untracked: false }
+      const commit = { hash: 'fixture-sha', shortHash: 'f1abc42', author: 'Fixture author', relativeDate: 'just now', subject: 'Fixture commit', parents: [] }
+      host.get('/api/local/git/overview', (req, res) => {
+        const file = { ...gitFile, staged, unstaged: !staged }
+        res.json({
+          requestedPath: req.query.path, isGitRepo: true,
+          summary: { repoRoot: conversation.cwd, repoName: 'Fixture repository', currentBranch: 'main', headShortSha: commit.shortHash, isClean: false,
+            changedFilesCount: 1, stagedCount: Number(staged), unstagedCount: Number(!staged), untrackedCount: 0, ahead: 0, behind: 0 },
+          status: { all: [file], staged: staged ? [file] : [], unstaged: staged ? [] : [file], untracked: [], conflicted: [] },
+          branches: { local: [{ name: 'main', current: true, shortHash: commit.shortHash }], remote: [] }, commits: [commit],
+        })
+      })
+      for (const action of ['stage', 'unstage']) {
+        host.post(`/api/local/git/${action}`, (req, res) => {
+          if (req.body.path !== conversation.cwd || JSON.stringify(req.body.files) !== '["plain.txt"]') return res.status(400).json({ error: 'Unexpected Git mutation target' })
+          staged = action === 'stage'
+          res.json({ ok: true, isGitRepo: true, message: staged ? 'Staged plain.txt' : 'Unstaged plain.txt' })
+        })
+      }
+      host.get('/api/local/git/diff', (req, res) => {
+        if (req.query.path !== conversation.cwd || req.query.file !== gitFile.relativePath) return res.status(400).json({ error: 'Unexpected Git diff target' })
+        res.json({ isGitRepo: true, preferPatch: true, diff: '-Before\n+After', message: null, languageHint: 'plaintext' })
+      })
       host.get('/api/lsp/resolve', (req, res) => res.json({ available: false, filePath: req.query.path }))
       host.patch('/api/gw/conversations/c1/research-note', (req, res) => {
         noteWrites.push(req.body.researchNote)
@@ -68,6 +92,7 @@ if (!process.versions.electron) {
       })
       host.get('/api/terminal/test-terminal', (_req, res) => res.json({ events: [{ seq: 1, data: 'Fixture terminal ready' }], cursor: 1 }))
       host.post('/api/terminal/test-terminal/resize', (_req, res) => res.json({ success: true }))
+      host.post('/api/terminal/test-terminal/kill', (_req, res) => { terminalKills++; res.json({ success: true }) })
     }
     let rows = []; let run; let seq = 0; let queued; let queueRevision = 0; let executions = 0; let decisions = 0
     const subscribers = new Set(); const frames = []; const receipts = new Map(); const unexpected = new Set()
@@ -330,6 +355,47 @@ if (!process.versions.electron) {
       const noteHeading = `${aside}?.querySelector('.chat-markdown h1')`
       const editToggle = 'button[aria-label="Edit note Markdown"]'
       const editor = 'textarea[aria-label="Note Markdown"]'
+      // Hidden smoke windows need explicit focus emulation for CSS :focus selectors.
+      const fieldFocusDebugger = win.webContents.debugger
+      fieldFocusDebugger.attach('1.3')
+      await fieldFocusDebugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+      const checkFieldFocus = async (input, custom, dark) => {
+        const result = await execute(`(() => {
+          const field = ${input};
+          const shell = field?.closest('.workspace-text-field');
+          if (!shell) return false;
+          shell.style.transition = 'none';
+          field.blur();
+          const idle = getComputedStyle(shell).backgroundColor;
+          field.focus({ preventScroll: true });
+          const fill = getComputedStyle(shell).backgroundColor;
+          const context = document.createElement('canvas').getContext('2d');
+          const luminance = (...colors) => {
+            context.clearRect(0, 0, 1, 1);
+            for (const color of colors) { context.fillStyle = color; context.fillRect(0, 0, 1, 1); }
+            const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+            return .2126 * r + .7152 * g + .0722 * b + .05;
+          };
+          const backdrop = getComputedStyle(document.getElementById('root')).backgroundColor;
+          const surface = field.closest('.right-bar-explorer, .workspace-git-card');
+          const layers = [backdrop, ...(surface ? [getComputedStyle(surface).backgroundColor] : []), fill];
+          const contrast = color => { const a = luminance(...layers), b = luminance(...layers, color); return Math.max(a, b) / Math.min(a, b); };
+          const fieldStyle = getComputedStyle(field), shellStyle = getComputedStyle(shell);
+          const result = {
+            idle, fill, focused: field.matches(':focus'),
+            outlines: [fieldStyle.outlineStyle, shellStyle.outlineStyle], shadows: [fieldStyle.boxShadow, shellStyle.boxShadow],
+            contrast: [contrast(fieldStyle.color), contrast(getComputedStyle(field, '::placeholder').color)],
+          };
+          field.blur();
+          shell.style.removeProperty('transition');
+          return result;
+        })()`)
+        if (!result || !result.focused || result.fill === result.idle || !result.outlines.every(style => style === 'none') ||
+            !result.shadows.every(style => style === 'none') || !result.contrast.every(ratio => ratio >= 4.5) ||
+            (custom && result.fill !== (dark ? 'rgb(51, 34, 72)' : 'rgb(240, 226, 255)'))) {
+          throw new Error(`Field focus fill or contrast failed: ${input} (dark=${dark}, custom=${custom}): ${JSON.stringify(result)}`)
+        }
+      }
       const sidebarHandle = '[role="separator"][aria-label="Drag to resize right sidebar"]'
       const dockHandle = '[role="separator"][aria-label="Drag to resize dock"]'
       if (await execute(`!!document.querySelector('button[aria-label="Expand sidebar"]')`)) await click(win, 'button[aria-label="Expand sidebar"]')
@@ -458,16 +524,113 @@ if (!process.versions.electron) {
               ratio(Y(track.backgroundColor), Y(track.backgroundColor, thumb.backgroundColor)) >= 3 &&
               (!${custom} || (heading === '${dark ? 'rgb(225, 226, 227)' : 'rgb(18, 52, 86)'}' && placeholder === '${dark ? 'rgb(182, 193, 210)' : 'rgb(64, 91, 113)'}'));
           })()`, 'Explorer contrast or custom theme failed (dark=${dark}, custom=${custom})')
+          await checkFieldFocus(search, custom, dark)
           await click(win, editToggle)
           await checkContrast(true)
+          await checkFieldFocus(`document.querySelector(${JSON.stringify(editor)})`, custom, dark)
           await click(win, editToggle)
         }
       }
 
+      await fieldFocusDebugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false })
+      fieldFocusDebugger.detach()
+      const terminalPanel = `document.querySelector('section[aria-label="Terminal sessions"]')`
+      const terminalPreferences = 'button[aria-label="Terminal preferences"]'
+      const prefs = `document.querySelector(${JSON.stringify(terminalPreferences)})`
+      const tooltip = `document.querySelector('.app-button-tooltip')`
+      const emptyTerminal = `(() => {
+        const panel = ${terminalPanel};
+        const heading = panel?.querySelector('h2');
+        return heading?.textContent === 'No terminals open' && parseFloat(getComputedStyle(heading).fontSize) >= parseFloat(getComputedStyle(document.documentElement).fontSize) &&
+          panel.querySelector('.workspace-terminal-launch')?.textContent.trim() === 'New terminal' &&
+          panel.parentElement.getBoundingClientRect().height <= 125 && !panel.querySelector('h3, [aria-label="Restore sessions"]') &&
+          !document.querySelector('[aria-label="Resize file explorer and lower panel"]');
+      })()`
       await click(win, 'button[title="Terminal sessions"]')
-      await execute(`[...${aside}.querySelectorAll('button')].find(button => button.textContent.trim() === 'New' && !button.disabled)?.click()`)
+      await wait(win, emptyTerminal, 'Empty terminal panel still shows session chrome or tiny text')
+      const prefsPoint = await execute(`(() => { const r = ${prefs}.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()`)
+      const tooltipInput = win.webContents.debugger
+      tooltipInput.attach('1.3')
+      try {
+        await tooltipInput.sendCommand('Page.bringToFront')
+        const leftPoint = await execute(`(() => {
+          const r = document.querySelector('button[aria-label="Open sidebar panel"]').getBoundingClientRect();
+          return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        })()`)
+        await tooltipInput.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...leftPoint })
+        await wait(win, `${tooltip}?.textContent.trim() === 'Open sidebar panel'`, 'Global tooltip did not fall back to the sidebar button’s accessible label')
+        await tooltipInput.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...prefsPoint })
+        await wait(win, `${tooltip}?.textContent.trim() === 'Terminal preferences'`, 'Hover did not show the terminal preferences tooltip')
+        for (const dark of [false, true]) {
+          for (const custom of [false, true]) {
+            await execute(`document.documentElement.classList.toggle('dark', ${dark}); localStorage.setItem('chat:customThemeEnabled', '${custom}'); window.dispatchEvent(new Event('chatCustomThemeChange'));`)
+            await wait(win, `(() => {
+              const bubble = ${tooltip}, panel = ${terminalPanel};
+              const r = bubble.getBoundingClientRect();
+              const style = getComputedStyle(bubble), launch = getComputedStyle(panel.querySelector('.workspace-terminal-launch'));
+              const canvas = document.createElement('canvas').getContext('2d');
+              const Y = (...colors) => {
+                canvas.clearRect(0, 0, 1, 1);
+                for (const color of colors) { canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1); }
+                const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+                return .2126 * r + .7152 * g + .0722 * b + .05;
+              };
+              const contrast = (bg, fg) => { const a = Y(bg), b = Y(bg, fg); return Math.max(a, b) / Math.min(a, b); };
+              return contrast(style.backgroundColor, style.color) >= 4.5 && contrast(launch.backgroundColor, launch.color) >= 4.5 &&
+                contrast(getComputedStyle(document.getElementById('root')).backgroundColor, getComputedStyle(panel.querySelector('h2')).color) >= 4.5 &&
+                r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === bubble &&
+                (!${custom} || style.color === '${dark ? 'rgb(225, 226, 227)' : 'rgb(18, 52, 86)'}');
+            })()`, `Tooltip or terminal contrast/placement failed (dark=${dark}, custom=${custom})`)
+          }
+        }
+        await tooltipInput.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 80 })
+        await wait(win, `!${tooltip}`, 'Tooltip did not dismiss on pointer exit')
+        await tooltipInput.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+        await tooltipInput.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+        await execute(`${prefs}.focus()`)
+        await wait(win, `${tooltip}?.textContent.trim() === 'Terminal preferences'`, 'Keyboard focus did not show the tooltip')
+        await tooltipInput.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+        await tooltipInput.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+        await wait(win, `!${tooltip} && document.activeElement === ${prefs}`, 'Escape did not dismiss only the tooltip')
+      } finally {
+        tooltipInput.detach()
+      }
+      await click(win, terminalPreferences)
+      const restoreSessions = 'button[aria-label="Restore sessions"]'
+      const restore = `document.querySelector(${JSON.stringify(restoreSessions)})`
+      await wait(win, `${prefs}.getAttribute('aria-expanded') === 'true' && ${restore}?.getAttribute('aria-pressed') === 'true'`, 'Terminal preferences were not accessible from the empty state')
+      await click(win, restoreSessions)
+      await wait(win, `${restore}?.getAttribute('aria-pressed') === 'false'`, 'Terminal preferences stopped toggling')
+      await click(win, restoreSessions)
+      await click(win, terminalPreferences)
+      await wait(win, emptyTerminal, 'Closing preferences did not restore the compact layout')
+      const toolbarSlot = `${aside}.querySelector('.right-bar-toolbar-slot')`
+      const dockToolbar = `${aside}.querySelector('.right-bar-workspace-toolbar-docked')`
+      const explorerTop = await execute(`(() => {
+        const slot = ${toolbarSlot};
+        const pending = new Set(['resize', 'fadeOut', 'fadeIn']);
+        ${aside}.addEventListener('transitionrun', function watch(event) {
+          if (event.target === slot && event.propertyName === 'height') pending.delete('resize');
+          if (event.propertyName === 'opacity') {
+            if (event.target === slot.firstElementChild) pending.delete('fadeOut');
+            if (event.target === ${dockToolbar}) pending.delete('fadeIn');
+          }
+          if (!pending.size) {
+            slot.dataset.handoff = 'true';
+            event.currentTarget.removeEventListener('transitionrun', watch);
+          }
+        });
+        return ${explorer}.getBoundingClientRect().top;
+      })()`)
+      await click(win, '.workspace-terminal-launch')
       await wait(win, `!!document.querySelector(${JSON.stringify(dockHandle)}) && !!document.querySelector('.xterm')`, 'Terminal dock did not open')
-      await wait(win, `${aside}.innerText.includes('1 running')`, 'Terminal fixture did not connect')
+      await wait(win, `${aside}.innerText.includes('1 running') && !!document.querySelector('[aria-label="Resize file explorer and lower panel"]')`, 'Terminal fixture did not connect or restore the adjustable split')
+      await wait(win, `(() => {
+        const slot = ${toolbarSlot}, dock = ${dockToolbar};
+        return slot.inert && slot.dataset.handoff && dock && getComputedStyle(slot.firstElementChild).opacity === '0' &&
+          slot.offsetHeight === 0 && getComputedStyle(dock).opacity === '1' &&
+          ${explorer}.getBoundingClientRect().top < ${explorerTop} - 40;
+      })()`, 'Toolbar did not crossfade into the dock and release its space to Explorer')
       await wait(win, toolbarAlignment, 'Docked sidebar controls are not aligned')
       const width = element => execute(`Math.round((${element}).getBoundingClientRect().width)`)
       const drag = async (selector, pixels) => {
@@ -504,10 +667,12 @@ if (!process.versions.electron) {
       const zoomInput = `${readerControls}?.querySelector('input[type="range"]')`
       const fontSizeInput = `${readerControls}?.querySelector('select')`
       const renderedMarkdown = `${preview}?.querySelector('.chat-markdown')`
-      const openFromExplorer = file => execute(`document.querySelector('.explorer-entry[title=${JSON.stringify(file)}]')?.closest('li').querySelector('button[title="Open in editor"]')?.click()`)
+      const explorerFile = file => `button.explorer-entry[title=${JSON.stringify(file)}]`
       await click(win, folderButton)
       await wait(win, `${explorer}.innerText.includes('README.MD')`, 'Docs folder did not reopen')
-      await openFromExplorer(readmePath)
+      await click(win, 'button[aria-label="Insert path for README.MD"]')
+      await wait(win, `document.querySelector('textarea[placeholder="Type your message..."]')?.value.includes(${JSON.stringify(readmePath)}) && !document.querySelector(${JSON.stringify(readmeTab)})`, 'Insert path did not remain separate from opening the file')
+      await click(win, explorerFile(readmePath))
       await wait(win, `!!${explorer}.querySelector('li[aria-current="true"]')?.textContent.includes('README.MD')`, 'Open file was not highlighted in the Explorer')
       await wait(win, `${preview}?.querySelector('h1')?.textContent === 'Workspace readme' && ${preview}.querySelector('strong')?.textContent === 'the guide' && !!${preview}.querySelector('table') && !document.querySelector('.monaco-editor')`, 'Markdown file did not open as rendered Markdown in the file tab')
       await execute(`${preview}.querySelector('a').click()`)
@@ -554,7 +719,8 @@ if (!process.versions.electron) {
         if (parseFloat(await speed()) !== 0) throw new Error('Markdown toggle animates with reduced motion')
         const noExplorerMotion = await execute(`(() => {
           const section = ${explorer};
-          return getComputedStyle(section.querySelector('.t-toggle-thumb')).animationName === 'none' &&
+          return [${toolbarSlot}, ${toolbarSlot}.firstElementChild, ${dockToolbar}].every(el => parseFloat(getComputedStyle(el).transitionDuration) === 0) &&
+            getComputedStyle(section.querySelector('.t-toggle-thumb')).animationName === 'none' &&
             ['.t-skel-content', '.explorer-icon', '.explorer-row-actions'].every(selector => parseFloat(getComputedStyle(section.querySelector(selector)).transitionDuration) === 0);
         })()`)
         if (!noExplorerMotion) throw new Error('Explorer animates with reduced motion')
@@ -621,8 +787,16 @@ if (!process.versions.electron) {
       await wait(win, `${source}?.includes('Unsaved') && ${monaco} === window.markdownSmokeEditor && ${monaco}.getClientRects().length > 0`, 'Markdown source or its Monaco widget did not survive the preview round trip')
       await click(win, 'button[title="Go to root"]')
       await wait(win, `${explorer}.innerText.includes('plain.txt')`, 'Root did not restore plain text entry')
-      await openFromExplorer(plainPath)
-      await wait(win, `${source}?.includes('Plain') && !${toggle}`, 'Non-Markdown files did not remain source-only')
+      cdp.attach('1.3')
+      try {
+        await cdp.sendCommand('Page.bringToFront')
+        await execute(`document.querySelector(${JSON.stringify(explorerFile(plainPath))}).focus()`)
+        await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' })
+        await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 })
+      } finally {
+        cdp.detach()
+      }
+      await wait(win, `${source}?.includes('Plain') && !${toggle}`, 'Keyboard activation did not open the source-only file')
       await click(win, readmeTab)
       await wait(win, `${source}?.includes('Unsaved') && ${toggle}?.getAttribute('aria-pressed') === 'true'`, 'Switching tabs lost the Markdown source mode or draft')
       await click(win, fileToggle)
@@ -636,8 +810,66 @@ if (!process.versions.electron) {
       await click(win, `[role="tab"][title=${JSON.stringify(terminalTab)}]`)
       await wait(win, `!!document.querySelector('.xterm') && document.querySelector('.xterm-rows')?.textContent.includes('Fixture terminal ready') && !${preview}`, 'Terminal did not resume after visiting file tabs')
       if (terminalCreates.length !== 1) throw new Error('Switching between file preview and terminal restarted the session')
+
+      const git = `document.querySelector('[aria-label="Git repository"]')`
+      const terminal = `document.querySelector('[aria-label="Terminal dock"]')`
+      await execute(`[...document.querySelectorAll('[aria-label="Workspace panels"] button')].find(button => button.textContent === 'Git').click()`)
+      await wait(win, `${git}?.querySelector('h2')?.textContent === 'Fixture repository' && !!${git}?.querySelector('[aria-label="Commit history"] svg')`, 'Git overview or commit graph did not render')
+      fieldFocusDebugger.attach('1.3')
+      await fieldFocusDebugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+      for (const dark of [false, true]) {
+        for (const custom of [false, true]) {
+          await execute(`document.documentElement.classList.toggle('dark', ${dark}); localStorage.setItem('chat:customThemeEnabled', '${custom}'); window.dispatchEvent(new Event('chatCustomThemeChange'));`)
+          await wait(win, `(() => {
+            const style = (root, selector) => getComputedStyle(root.querySelector(selector));
+            const panel = ${git}, terminal = ${terminal};
+            const card = style(panel, '.workspace-git-card');
+            const header = style(terminal, 'header strong');
+            const control = style(terminal, 'header button');
+            const tab = style(terminal, '[data-active="true"]');
+            const ctx = document.createElement('canvas').getContext('2d');
+            const alpha = (color) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); return ctx.getImageData(0, 0, 1, 1).data[3]; };
+            const Y = (...layers) => {
+              ctx.clearRect(0, 0, 1, 1);
+              for (const color of layers) { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); }
+              const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data).map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+              return .2126 * r + .7152 * g + .0722 * b + .05;
+            };
+            const contrast = (layers, fg, min) => { const a = Y(...layers), b = Y(...layers, fg); return Math.max(a,b) / Math.min(a,b) >= min; };
+            const canvas = getComputedStyle(document.getElementById('root')).backgroundColor;
+            const pane = getComputedStyle(terminal).backgroundColor;
+            const cardLayers = [canvas, card.backgroundColor];
+            return alpha(getComputedStyle(panel).backgroundColor) === 0 && alpha(card.backgroundColor) <= 64 &&
+              card.borderTopWidth === '0px' && contrast(cardLayers, style(panel, 'h2').color, 4.5) &&
+              contrast(cardLayers, style(panel, '.workspace-muted').color, 4.5) && contrast([canvas, pane], header.color, 4.5) &&
+              contrast([canvas, pane, tab.backgroundColor], tab.color, 4.5) && contrast([canvas, pane, control.backgroundColor], control.color, 3) &&
+              control.width === '44px' && control.height === '44px' && control.borderTopWidth === '0px' &&
+              (!${custom} || header.color === '${dark ? 'rgb(225, 226, 227)' : 'rgb(18, 52, 86)'}');
+          })()`, `Git transparency or dock contrast failed (dark=${dark}, custom=${custom})`)
+          await checkFieldFocus(`${git}?.querySelector('input[aria-label="New branch name"]')`, custom, dark)
+        }
+      }
+      await fieldFocusDebugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false })
+      fieldFocusDebugger.detach()
+      await click(win, '.workspace-git-row button[title="plain.txt"]')
+      await wait(win, `${git}?.querySelector('button[title="plain.txt"]')?.getAttribute('aria-pressed') === 'true'`, 'Git file selection did not update')
+      await click(win, 'button[aria-label="Stage file"]')
+      await wait(win, `${git}?.querySelector('[role="status"]')?.textContent === 'Staged plain.txt' && !!${git}?.querySelector('button[aria-label="Unstage file"]')`, 'Git stage did not update the row and feedback')
+      await click(win, 'button[aria-label="Unstage file"]')
+      await wait(win, `${git}?.querySelector('[role="status"]')?.textContent === 'Unstaged plain.txt' && !!${git}?.querySelector('button[aria-label="Stage file"]')`, 'Git unstage did not update the row and feedback')
+      await click(win, 'button[aria-label="Dismiss Git feedback"]')
+      await click(win, '.workspace-git-row button[aria-label="Open diff"]')
+      await wait(win, `!!document.querySelector('[aria-label="Git diff dock"] .monaco-editor')`, 'Git diff did not open in the dock')
+      await click(win, 'button[title="Terminal sessions"]')
+      await click(win, `[role="tab"][title=${JSON.stringify(terminalTab)}]`)
+      const terminalClose = '[aria-label="Terminal dock"] button[aria-label="Close terminal"]'
+      await wait(win, `!!document.querySelector(${JSON.stringify(terminalClose)})`, 'Expected the terminal dock to remain mounted')
+      await click(win, terminalClose)
+      await wait(win, emptyTerminal, 'Closing the last session did not restore the terminal empty state')
+      for (let i = 0; i < 100 && terminalKills === 0; i++) await new Promise(resolve => setTimeout(resolve, 50))
+      if (terminalKills !== 1) throw new Error('Closing the last session did not stop the terminal exactly once')
       if (unexpected.size) throw new Error(`Unexpected fixture API requests: ${[...unexpected].join(', ')}`)
-      console.log('Right bar smoke passed: Explorer navigation, search/filter/clear, top alignment, theme contrast and reduced motion; Notes autosave, disk Markdown preview/Edit/Save, reader controls, relative links, and independent terminal/dock behavior')
+      console.log('Right bar smoke passed: button tooltips, Explorer row activation, Notes, Markdown editing and preview, terminal empty state and dock sizing, translucent Git panel, stage/unstage and diff flow, light/dark contrast and reduced motion')
       exit = 0; return
     }
     if (expandedPaddingOnly) {

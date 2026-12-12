@@ -11,7 +11,7 @@ import { MarkdownContent } from '../MarkdownContent/MarkdownContent'
 import { MarkdownEditToggle } from '../MarkdownContent/MarkdownEditToggle'
 import { MarkdownLinkRootProvider } from '../MarkdownLink/markdownLinkRoot'
 import { getThemeModeColor, useCustomChatTheme, useHtmlDarkMode } from '../ThemeManager/themeConfig'
-import { getDockTabIndicatorClasses, getDockTabKindLabel, getDockTabToneClasses } from '../dockTabStyles'
+import { WorkspaceDockTabs } from '../WorkspaceDockTabs'
 
 export interface MonacoPaneTabItem {
   id: string
@@ -249,54 +249,7 @@ export const MonacoFileEditorPane: React.FC<MonacoFileEditorPaneProps> = ({
 
   return (
     <section className='relative flex h-full min-h-0 flex-col overflow-hidden rounded-b-2xl bg-white/70 shadow-lg backdrop-blur-sm dark:bg-neutral-950/60'>
-      <div className='flex items-center gap-2 border-b border-neutral-200 px-2 py-2 dark:border-neutral-800'>
-        <div className='flex min-w-0 flex-1 items-center gap-1 overflow-x-auto'>
-          {tabs.map(tab => {
-            const isActive = tab.id === activeTabId
-            const kindLabel = getDockTabKindLabel(tab.kind)
-
-            return (
-              <div
-                key={tab.id}
-                role='tab'
-                aria-selected={isActive}
-                tabIndex={0}
-                onClick={() => onSelectTab(tab.id)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    onSelectTab(tab.id)
-                  }
-                }}
-                className={`group flex min-w-0 max-w-[220px] cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition-colors ${getDockTabToneClasses(tab.kind, isActive)}`}
-                title={tab.title || tab.label}
-              >
-                <div className='flex min-w-0 flex-1 items-center gap-2 text-left'>
-                  <span
-                    className={`h-2 w-2 flex-shrink-0 rounded-full ${getDockTabIndicatorClasses(tab.kind, tab.isDirty)}`}
-                  />
-                  <span className='truncate'>{tab.label}</span>
-                  {kindLabel ? <span className='text-[10px] opacity-70'>{kindLabel}</span> : null}
-                  {tab.isSaving ? <span className='text-[10px] opacity-70'>Saving…</span> : null}
-                </div>
-                <button
-                  type='button'
-                  onClick={event => {
-                    event.stopPropagation()
-                    onCloseTab(tab.id)
-                  }}
-                  className='rounded p-0.5 text-neutral-400 transition-colors hover:bg-neutral-200 hover:text-neutral-700 dark:hover:bg-neutral-700 dark:hover:text-neutral-100'
-                  aria-label={`Close ${tab.label}`}
-                  title='Close tab'
-                >
-                  <i className='bx bx-x text-sm' />
-                </button>
-              </div>
-            )
-          })}
-        </div>
-        {tabToolbar ? <div className='flex shrink-0 items-center gap-2 pl-2'>{tabToolbar}</div> : null}
-      </div>
+      <WorkspaceDockTabs {...{ tabs, activeTabId, onSelectTab, onCloseTab }} toolbar={tabToolbar} />
 
       <header className='flex items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800'>
         <div className='min-w-0 flex-1'>

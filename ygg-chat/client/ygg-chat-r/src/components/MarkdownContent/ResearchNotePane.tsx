@@ -14,12 +14,6 @@ export const ResearchNotePane: React.FC<ResearchNotePaneProps> = ({ content, onC
   const [isEditing, setIsEditing] = useState(false)
   const { theme, enabled } = useCustomChatTheme()
   const isDarkMode = useHtmlDarkMode()
-  const editorStyle = enabled
-    ? {
-        backgroundColor: getThemeModeColor(theme.colors.settingsCustomThemesInnerCardBg, isDarkMode),
-        color: getThemeModeColor(theme.colors.toolJobsPrimaryText, isDarkMode),
-      }
-    : undefined
   const emptyStyle = enabled ? { color: getThemeModeColor(theme.colors.toolJobsSecondaryText, isDarkMode) } : undefined
 
   return (
@@ -39,8 +33,7 @@ export const ResearchNotePane: React.FC<ResearchNotePaneProps> = ({ content, onC
             onChange={onChange}
             aria-label='Note Markdown'
             placeholder='Enter research notes…'
-            className='w-full !border-0 font-mono leading-relaxed !placeholder-neutral-600 focus-visible:ring-2 focus-visible:ring-blue-600 dark:!placeholder-neutral-400 dark:focus-visible:ring-orange-400'
-            style={editorStyle}
+            className='workspace-field workspace-text-field w-full !border-0 font-mono leading-relaxed [transition-property:background-color] motion-reduce:transition-none'
             fillAvailableHeight
             autoFocus
             fallbackFileSearchRoot={fallbackFileSearchRoot}

@@ -23,8 +23,10 @@ describe('provider model registry', () => {
     const { providers, warning } = await createProviderModelRegistry(root).read()
     expect(warning).toBeNull()
     expect(providers.openaichatgpt.models.map(model => model.id)).toEqual([
-      'gpt-6-sol', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-5.6-terra',
+      'gpt-6-sol', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-luna', 'gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-5.6-terra',
     ])
+    expect(providers.openaichatgpt.defaultModel).toBe('gpt-6-sol')
+    expect(providers.openaichatgpt.models.find(model => model.id === 'gpt-6.3-astra')?.displayName).toBe('GPT-6.3-Astra')
     expect(providers.openaichatgpt.models[0]).toMatchObject({ name: 'GPT-6-Sol', contextLength: 258000, supportsImages: true })
     expect(providers.zai).toMatchObject({ defaultModel: 'glm-5.1', models: [{ id: 'glm-5.1' }, { id: 'glm-4.6' }] })
     expect(providers.deepseek.models[0]).toMatchObject({ id: 'deepseek-flash', supportsImages: false, contextLength: 1048576 })

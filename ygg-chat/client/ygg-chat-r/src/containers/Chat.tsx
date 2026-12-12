@@ -3664,9 +3664,6 @@ function Chat() {
   const chatProgressBarFillColor = customThemeEnabled
     ? getThemeModeColor(customTheme.colors.chatProgressBarFill, isDarkMode)
     : undefined
-  const actionPopoverInputBorderColor = customThemeEnabled
-    ? getThemeModeColor(customTheme.colors.actionPopoverBorder, isDarkMode)
-    : undefined
   const actionPopoverTriggerStyle: React.CSSProperties | undefined = customThemeEnabled
     ? {
         backgroundColor: getThemeModeColor(customTheme.colors.settingsCustomThemesButtonBg, isDarkMode),
@@ -7444,7 +7441,7 @@ function Chat() {
                           {isHostClient && conversationIdFromUrl && (
                             <div className='action-cloud-directory'>
                               <label htmlFor='action-cloud-cwd'>Working directory</label>
-                              <div className='action-cloud-path' style={actionPopoverInputBorderColor ? { outline: `1px solid ${actionPopoverInputBorderColor}` } : undefined}>
+                              <div className='action-cloud-path cloud-text-field'>
                                 <input
                                   id='action-cloud-cwd'
                                   type='text'
