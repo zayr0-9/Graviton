@@ -22,3 +22,22 @@
 @media (prefers-reduced-motion: reduce) {
   .t-resize { transition: none !important; }
 }
+
+/* Anchor to the non-draggable launcher without trapping the panel or its menus
+   inside the title bar's stacking context. */
+.agents-pill:where([data-titlebar-panel]) {
+  position-anchor: --agents-trigger;
+  top: calc(var(--titlebar-height) + 4px);
+  right: anchor(right, 12px);
+  transition-property: width, height, visibility;
+  transition-duration: var(--resize-dur);
+}
+
+.agents-pill[data-titlebar-panel][inert] {
+  visibility: hidden;
+}
+
+/* Small floating windows need the space below the window buttons too. */
+@media (max-width: 640px) {
+  .agents-pill[data-titlebar-panel] { right: 12px; }
+}

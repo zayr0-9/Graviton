@@ -3,11 +3,13 @@ import { useLocation } from 'react-router-dom'
 
 /** Ephemeral presentation targets only. The App-owned agents controller never moves. */
 const AgentsHeaderContext = createContext<{
+  titleBar: HTMLElement | null
+  setTitleBar: (node: HTMLElement | null) => void
   launcher: HTMLElement | null
   notice: HTMLElement | null
   setLauncher: (node: HTMLElement | null) => void
   setNotice: (node: HTMLElement | null) => void
-}>({ launcher: null, notice: null, setLauncher: () => {}, setNotice: () => {} })
+}>({ titleBar: null, setTitleBar: () => {}, launcher: null, notice: null, setLauncher: () => {}, setNotice: () => {} })
 
 type PermissionPane = { visitKey: string; streamId: string }
 const PermissionPanes = createContext<ReadonlyMap<symbol, PermissionPane>>(new Map())
@@ -28,9 +30,10 @@ export function usePermissionPane(streamId: string | null | undefined) {
 export const usePermissionPanes = () => useContext(PermissionPanes)
 
 export function AgentsHeaderProvider({ children }: { children: React.ReactNode }) {
+  const [titleBar, setTitleBar] = useState<HTMLElement | null>(null)
   const [launcher, setLauncher] = useState<HTMLElement | null>(null)
   const [notice, setNotice] = useState<HTMLElement | null>(null)
-  const value = useMemo(() => ({ launcher, notice, setLauncher, setNotice }), [launcher, notice])
+  const value = useMemo(() => ({ titleBar, setTitleBar, launcher, notice, setLauncher, setNotice }), [titleBar, launcher, notice])
   const [panes, setPanes] = useState<ReadonlyMap<symbol, PermissionPane>>(() => new Map())
   const register = useCallback((id: symbol, pane: PermissionPane | null) => {
     setPanes(previous => {
@@ -49,7 +52,8 @@ export function AgentsHeaderProvider({ children }: { children: React.ReactNode }
 export const useAgentsHeader = () => useContext(AgentsHeaderContext)
 
 export function AgentsHeaderSlots() {
-  const { setLauncher, setNotice } = useAgentsHeader()
+  const { titleBar, setLauncher, setNotice } = useAgentsHeader()
+  if (titleBar) return null
   return <>
     <span ref={setLauncher} className='quiet-agents-slot' />
     <div ref={setNotice} className='quiet-notice-slot' />

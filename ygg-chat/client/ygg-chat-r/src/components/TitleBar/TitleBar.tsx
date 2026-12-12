@@ -1,5 +1,4 @@
-import { selectHostFolder } from '../../platform/hostPathPicker'
-import { isHostClient } from '../../platform/clientCapabilities'
+import { useAgentsHeader } from '../ChatPane/QuietComposerLayout'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useLocation } from 'react-router-dom'
@@ -10,15 +9,14 @@ import { useShortcutOverrides } from '../../keyboard/useShortcutOverrides'
 import { getTitleBarProjectId } from './titleBarProject'
 
 import { getThemeModeColor, useCustomChatTheme, useHtmlDarkMode } from '../ThemeManager/themeConfig'
-import { chatSliceActions, selectCcCwd, selectCurrentConversationId } from '../../features/chats'
 import { selectSelectedProject } from '../../features/projects'
 import { buildSharedBrowserUrl, loadRemoteServerSettings } from '../../helpers/remoteServerSettingsStorage'
-import { useAppDispatch, useAppSelector } from '../../hooks/redux'
+import { useAppSelector } from '../../hooks/redux'
 import { useProjects } from '../../hooks/useQueries'
 import { getLocalServerLanOrigin, getLocalServerOrigin } from '../../utils/api'
 
 export const TitleBar = () => {
-  const dispatch = useAppDispatch()
+  const { setTitleBar } = useAgentsHeader()
   const shortcutOverrides = useShortcutOverrides()
   const location = useLocation()
   const { canGoBack, canGoForward, goBack, goForward } = useAppNavigation()
@@ -29,8 +27,6 @@ export const TitleBar = () => {
   const [isCompact, setIsCompact] = useState(false)
   const [isCompactLoading, setIsCompactLoading] = useState(false)
 
-  const currentCwd = useAppSelector(selectCcCwd)
-  const currentConversationId = useAppSelector(selectCurrentConversationId)
   const selectedProject = useAppSelector(selectSelectedProject)
   const conversations = useAppSelector(state => state.conversations.items)
   const { data: allProjects = [] } = useProjects()
@@ -147,19 +143,6 @@ export const TitleBar = () => {
   }
 
   const isChatPage = location.pathname.startsWith('/chat/')
-  const canPickCwd = isChatPage && Boolean(currentConversationId) && isHostClient
-
-  const handlePickCwd = async () => {
-    if (!canPickCwd) return
-    try {
-      const result = await selectHostFolder()
-      if (result?.success && result.path) {
-        dispatch(chatSliceActions.ccCwdSet(result.path))
-      }
-    } catch (err) {
-      console.error('Failed to select working directory from title bar:', err)
-    }
-  }
 
   const handleOpenRemoteServerUi = async () => {
     try {
@@ -244,25 +227,7 @@ export const TitleBar = () => {
         >
           <span className='titlebar-pill-label'>remote</span>
         </button>
-        <button
-          type='button'
-          className='titlebar-pill cwd-pill acrylic-light'
-          onClick={handlePickCwd}
-          disabled={!canPickCwd}
-          title={
-            canPickCwd
-              ? currentCwd
-                ? `${currentCwd} (click to change)`
-                : 'Click to select a work folder'
-              : currentCwd || 'Open a chat conversation to set work folder'
-          }
-        >
-          {currentCwd ? (
-            <span className='cwd-pill-text cwd-pill-text-scroll titlebar-pill-mono'>{currentCwd}</span>
-          ) : (
-            <span className='cwd-pill-text titlebar-pill-empty'>Select a work folder</span>
-          )}
-        </button>
+        <div ref={setTitleBar} className='titlebar-agents-slot' />
         <button
           className={`titlebar-control-button titlebar-compact ${isCompact ? 'titlebar-compact-active' : ''}`}
           onClick={handleToggleCompact}
