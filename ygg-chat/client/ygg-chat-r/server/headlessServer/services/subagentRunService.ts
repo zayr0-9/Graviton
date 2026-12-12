@@ -19,6 +19,8 @@ import type { ProviderTokenStore } from '../providers/tokenStore.js'
 import { messageToolCalls } from '../providers/toolResultSanitizer.js'
 import type { RunSession, RunSessionRegistry } from './runSessionRegistry.js'
 import { ProviderRouter } from './providerRouter.js'
+import type { SubagentExclusion } from '../../../../../shared/hostSubagentPreferences.js'
+import { assertSubagentAllowed, delegationProvider } from './subagentCatalog.js'
 import type { GenerateCompactionSummaryInput } from './compactionService.js'
 import { SubagentTranscriptSink } from './subagentTranscriptSink.js'
 import { MessageInputQueue } from './messageInputQueue.js'
@@ -48,6 +50,7 @@ export interface CompactionSummaryGenerator {
 }
 
 interface SubagentRunServiceDeps {
+  exclusions?: () => SubagentExclusion[]
   statements?: any
   runRepo?: SubagentRunRepo
   streamingRunRepo?: StreamingRunRepo
@@ -201,7 +204,14 @@ export class SubagentRunService {
   /** Retain bounded terminal mailboxes so status/wait can report undelivered instructions. */
   private readonly inputQueues = new Map<string, MessageInputQueue>()
 
+  private readonly exclusions?: () => SubagentExclusion[]
+
+  private checkRoute(provider: string, modelName: string) {
+    if (this.exclusions) assertSubagentAllowed(this.exclusions(), delegationProvider(provider), modelName)
+  }
+
   constructor(deps: SubagentRunServiceDeps) {
+    this.exclusions = deps.exclusions
     this.runRepo = deps.runRepo ?? new SubagentRunRepo({ statements: deps.statements })
     this.streamingRunRepo = deps.streamingRunRepo ?? new StreamingRunRepo({ statements: deps.statements })
     this.providerRouter = deps.providerRouter ?? new ProviderRouter({ tokenStore: deps.tokenStore })
@@ -376,7 +386,9 @@ export class SubagentRunService {
     // any asynchronous preparation. A concurrent waiter can now attach during
     // token refresh/tool resolution instead of observing a running row with no
     // local runtime owner.
-    request = { ...request }
+    const original = this.runRepo.getRunById(runId)
+    request = { ...request, provider: original?.provider || request.provider, modelName: original?.model_name || request.modelName }
+    this.checkRoute(request.provider || 'openaichatgpt', request.modelName || DEFAULT_MODEL)
     if (!this.runRepo.reopenRun(runId)) return null
     const reopened = this.runRepo.getRunById(runId)
     const handle = reopened?.handle ?? null
@@ -476,6 +488,8 @@ export class SubagentRunService {
     // enqueue validates the identical payload before checking the closed flag.
     if (queue?.get(requestId)) return { ...queue.enqueue({ requestId, content: message }, 0) }
     if (!active || active.controller.signal.aborted || !queue || queue.closed) return null
+    const run = this.runRepo.getRunById(active.runId)
+    if (run?.provider) this.checkRoute(run.provider, run.model_name || DEFAULT_MODEL)
     return { ...queue.enqueue({ requestId, content: message }, 0) }
   }
 
@@ -522,6 +536,7 @@ export class SubagentRunService {
     const operationMode = request.operationMode === 'plan' ? 'plan' : 'execute'
     const maxTurns = clampMaxTurns(request.maxTurns)
 
+    this.checkRoute(provider, modelName)
     // Refresh provider auth from the Electron store in case the user signed in
     // or tokens rotated after the server started.
     try {
@@ -857,7 +872,10 @@ export class SubagentRunService {
           assistantParentId,
           history,
           userContent: loopUserContent,
-          systemPrompt: request.systemPrompt ?? null,
+          // A worker may not know its own model. Make the scout role explicit without interpolating untrusted model IDs.
+          systemPrompt: /(?:^|[./_-])(?:gpt-6[- ]nano|claude[- ]haiku)(?:$|[.:/_-])/i.test(modelName)
+            ? `${request.systemPrompt ?? ''}\n\nYour assignment is read-only scouting. Never implement changes; return implementation requests to the parent.`
+            : request.systemPrompt ?? null,
           temperature: request.temperature,
           reasoningConfig: request.reasoningEffort ? { effort: request.reasoningEffort } : undefined,
           think: request.think,
@@ -878,6 +896,7 @@ export class SubagentRunService {
           maxTurns: effectiveMaxTurns,
           signal,
           providerSessionId: `subagent:${runId}`,
+          beforeProviderRequest: () => this.checkRoute(provider, modelName),
           allowCommentaryFallbackText: true,
           autoCompactionEnabled: request.autoCompactionEnabled ?? true,
           contextLength: request.contextLength,

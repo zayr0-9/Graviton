@@ -52,6 +52,8 @@ Native hooks stream as `hook_started` / `hook_progress` / `hook_response` (`incl
 
 ## Graviton tools
 
+When Graviton tools are present the Claude preset receives the shared delegation priorities and REPL handoff guidance, not the full Chat/Agent prompt. Claude subagent exclusions do not block the main Claude model. They block opaque native Agent, Task and Workflow launches through the existing live tool guard. Allowed explicit Claude IDs remain available through the [bridge](claude-bridge-tool.md) unless the entire provider is blocked.
+
 Claude chats can use Graviton's built-in tools. Claude Code accepts host tools only as MCP tools, so Graviton serves them from an in-process MCP server named `graviton` (`type: 'sdk'`: no child process, no port). Claude sees `mcp__graviton__<tool>`. Rows, tool cards, approval prompts and Graviton hooks use the plain Graviton name.
 
 - **Which tools.** Every built-in this host runs (`resolveDefaultInferenceTools`), filtered only by Settings → Tools; unswitched tools keep their default. Nothing is held back because Claude has its own version: the user decides, as for any provider. A tool this host cannot run (for example `browse_web` without a browser engine) is never offered.

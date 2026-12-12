@@ -204,6 +204,8 @@ Chat passes Heimdall:
 - `conversationId={currentConversationId}`;
 - `visibleMessageId` from message-list visibility tracking.
 
+The primary composer's `SubagentTimeline` sits above Todo list / Modified Files, including when compact mode moves those summaries to Activity. It starts collapsed per conversation and lineage and disappears when empty or while selection is unresolved. `useBranchSubagents` reads `/api/conversations/:id/subagents?lineageId=…` for all turns owned by that lineage, not merely visible messages. The scoped response contains bounded run summaries, not transcripts; omitting the parameter preserves Heimdall's full response. Detached runs keep refreshing after the parent stops. Open a run's transcript through the existing tool-call viewer. Browser regression: `node scripts/test-browser-workspace.cjs --subagent-timeline`.
+
 The primary composer's Modified Files panel also uses `visibleMessageId` when Chat Settings →
 **Show modified files for the highlighted turn only** is enabled (`chat:showHighlightedTurnFiles`, off by default).
 It reads successful tracked file mutations from the selected branch's prompt and response rows up to the next turn,

@@ -62,6 +62,16 @@ Children get eligible tools by default. `excludeTools` can only narrow access. U
 
 Use `providers` for connected providers and selection mode. In `user_managed`, omit provider/model/reasoningEffort on spawn. In `model_managed`, use `search_models` with a short name query and optional provider, then pass an exact model ID and supported reasoningEffort only. Use `claude_bridge` separately for Claude Code with `effort` instead of `reasoningEffort`; default to review, use agent only with permission. Claude has native agents but no shared Graviton REPL.
 
+### Routing and shared work
+
+Omitting `provider` in Model managed uses the calling provider, even with an explicit model. Use exact discovered IDs and follow these priorities unless user settings, permissions or tools prevent it:
+
+- GPT-6 Nano or Claude Haiku 5.5/latest for read-only scouting and basic web search only. Never implement.
+- GPT-6.2 Sol or Claude Opus 5.5/latest for routine implementation and research, not orchestration.
+- GPT-6.3 Astra or Claude Fable 5.1/5.2 for planning, orchestration, hard problems and deep research.
+
+Respect exclusions. Do not silently switch providers, guess IDs or use a Claude bridge job for Graviton web tools. Keep `repl` available on Graviton children when possible. Share task context once and assign distinct result variables. Prefer code mode: process captures in synchronous `exec`; use `async:true` and `await tools.call` for up to 8 dependent reads (`glob`, `ripgrep`, `read_file`). Async scripts cannot read shared variables; return JSON into `assign` and inspect it separately. Verify the stored binding before using it. Use `send` to signal updates, not repeated status checks.
+
 ## Asynchronous Coordination
 
 Prefer asynchronous spawning for independent work so the parent can continue useful investigation or implementation while children run.

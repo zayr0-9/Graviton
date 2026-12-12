@@ -17,6 +17,7 @@ import {
   filterToolsForOperationMode,
 } from '../../../../src/features/chats/operationModeSystemPrompt.js'
 import type { ToolDefinition } from '../../../../src/features/chats/toolDefinitions.js'
+import { getDelegationPriorities } from '../headlessSystemPrompt.js'
 import { requiresAgentMode } from '../../../../../../shared/operationModeToolPolicy.js'
 
 describe('buildOperationModeSystemPrompt', () => {
@@ -96,6 +97,19 @@ describe('shared REPL collaboration guidance', () => {
       expect(prompt).toContain('Record the artifact path in the handoff')
       expect(prompt).toContain('revalidate stale assumptions')
       expect(prompt).toContain('Artifacts are plaintext')
+    }
+  })
+
+  it('shares tier priorities across Chat, Agent and Claude and documents isolated code-mode reads', () => {
+    const priorities = getDelegationPriorities()
+    expect(priorities).toContain('Never assign implementation')
+    expect(priorities).toContain('Not for orchestration')
+    expect(priorities).not.toContain('## Chat mode')
+    for (const prompt of [getDefaultSubagentModePrompt().prompt, ...(['plan', 'execute'] as const).map(operationMode =>
+      buildOperationModeSystemPrompt({ operationMode, includeCustomToolsPrompt: false }))]) {
+      for (const term of ['GPT-6 Nano', 'Haiku 5.5', 'GPT-6.2 Sol', 'Opus 5.5', 'GPT-6.3 Astra', 'Fable 5.', 'async:true', 'await tools.call']) {
+        expect(prompt).toContain(term)
+      }
     }
   })
 

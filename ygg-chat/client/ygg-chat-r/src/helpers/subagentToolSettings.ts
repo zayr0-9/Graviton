@@ -34,7 +34,7 @@ const DEFAULT_SETTINGS = DEFAULT_HOST_SUBAGENT_PREFERENCES
  */
 export function loadSubagentToolSettings(): SubagentToolSettings {
   const host = getHostExecutionPreferences()
-  if (host) return { ...host.subagent, enabledTools: [...host.subagent.enabledTools], [BASE_REVISION]: getHostExecutionRevision('subagent') }
+  if (host) return { ...host.subagent, exclusions: host.subagent.exclusions ?? [], enabledTools: [...host.subagent.enabledTools], [BASE_REVISION]: getHostExecutionRevision('subagent') }
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
     if (!stored) return { ...DEFAULT_SETTINGS }
@@ -49,6 +49,7 @@ export function loadSubagentToolSettings(): SubagentToolSettings {
     return validateHostSubagentPreferences({
       selectionMode: parsed.selectionMode ?? DEFAULT_SETTINGS.selectionMode,
       allowClaudeAgent: false,
+      exclusions: parsed.exclusions ?? [],
       enabledTools: parsed.enabledTools ?? DEFAULT_SETTINGS.enabledTools,
       orchestratorEnabled: parsed.orchestratorEnabled ?? DEFAULT_SETTINGS.orchestratorEnabled,
       defaultProvider,

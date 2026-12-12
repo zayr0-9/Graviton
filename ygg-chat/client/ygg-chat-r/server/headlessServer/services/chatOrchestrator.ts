@@ -89,6 +89,7 @@ interface ChatOrchestratorDeps {
   /** Host setting for Claude Code's own MCP servers; absent (tests, subagents) keeps Claude's MCP off. */
   claudeNativeMcp?: () => HostClaudeMcpPreferences
   allowClaudeNativeHooks?: () => boolean
+  restrictClaudeWorkers?: () => boolean
   /** Keep a Claude branch's CLI open between runs; absent (tests, subagents) starts a CLI per run. */
   claudeWarm?: ClaudeWarmConfig | null
   /**
@@ -964,6 +965,7 @@ export class ChatOrchestrator implements HeadlessChatOrchestrator {
     const gravitonExecutor = deps.toolExecutor
     this.claudeSessions = deps.claudeSessions ?? new ClaudeSessionService({ sessions: this.claudeSessionRepo, messages: this.messageRepo, broker: deps.decisionBroker,
       nativeMcp: deps.claudeNativeMcp, allowNativeHooks: deps.allowClaudeNativeHooks, warm: deps.claudeWarm,
+      restrictWorkers: deps.restrictClaudeWorkers,
       gravitonTools: gravitonToolStates && gravitonExecutor ? {
         available: () => enabledGravitonTools(this.defaultToolsProvider(), gravitonToolStates()),
         // Graviton's own per-call wrapper, so a Claude run's Graviton calls ask, run hooks and

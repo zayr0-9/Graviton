@@ -28,6 +28,8 @@ import { useCompactComposer, usePermissionPane } from '../components/ChatPane/Qu
 import { RunToolPermission, useRunToolPermission } from '../components/ToolPermissionDialog/RunToolPermission'
 import { CompactComposerMenu, type ComposerMenuPage } from '../components/ChatPane/CompactComposerMenu'
 import { ComposerControlSlot } from '../components/ChatPane/ComposerControlSlot'
+import { SubagentTimeline } from '../components/ChatPane/SubagentTimeline'
+import { useBranchSubagents } from '../hooks/useBranchSubagents'
 import '../components/ChatPane/quietComposer.css'
 import { ConversationToolbar } from '../components/ChatPane/ConversationToolbar'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -70,7 +72,7 @@ import { ListPlus, ClipboardCheck, ClipboardPaste, CodeXml, MessageSquare, Plus,
 import { useConversationRunStatistics } from '../hooks/useConversationRunStatistics'
 import { deriveRunStatistics, placeRunFooters, interleaveRunFooters, type RunStatisticsFooterData } from '../features/chats/runStatistics'
 import { RunStatisticsFooter } from '../components/ChatMessage/RunStatisticsFooter'
-import { isWatcherCompletionMessage, WatcherCompletionNotice } from '../components/ChatMessage/WatcherCompletionNotice'
+import { isSuccessfulSubagentNotice, isWatcherCompletionMessage, WatcherCompletionNotice } from '../components/ChatMessage/WatcherCompletionNotice'
 import { ImageAttachmentNotice, isImageAttachmentInfoMessage } from '../components/ChatMessage/ImageAttachmentNotice'
 import { prepareImageFiles, waitForImagePreparation } from '../features/chats/imagePreparation'
 import { hasAcceptedImageAttachments } from '../features/chats/acceptedImageAttachments'
@@ -376,6 +378,20 @@ type AddedIdeContext = {
   endLine: number
   selectedText: string
 }
+
+// Keep polling and elapsed-time updates local to the composer row, not the virtualized chat.
+const BranchSubagentTimeline = React.memo(function BranchSubagentTimeline({
+  conversationId, lineageId, parentActive, tipId, ...props
+}: Omit<React.ComponentProps<typeof SubagentTimeline>, 'runs'> & {
+  conversationId: string
+  lineageId: string
+  parentActive: boolean
+  tipId?: string
+}) {
+  const runs = useBranchSubagents(conversationId, lineageId, parentActive, tipId)
+  if (!runs.length) return null
+  return <div className='mx-2 mt-2 mb-1'><SubagentTimeline {...props} runs={runs} /></div>
+})
 
 type StreamingThinkingIndicatorPlacement = 'message' | 'input-tab'
 
@@ -2170,7 +2186,7 @@ function Chat() {
 
   // Keep persisted image-reference notices in the transcript alongside other automated rows.
   const renderableMessages = useMemo(() => {
-    return displayMessages.filter(msg => msg && msg.id != null && !isHiddenCompactionMessage(msg))
+    return displayMessages.filter(msg => msg && msg.id != null && !isHiddenCompactionMessage(msg) && !isSuccessfulSubagentNotice(msg))
   }, [displayMessages])
   // Claude turns keep their mode on the user row; show it like the other providers' mode rows.
   const claudeModeNotices = useMemo(() => claudeModeNoticesByMessageId(displayMessages.filter(Boolean)), [displayMessages])
@@ -6857,6 +6873,20 @@ function Chat() {
                   onCancel={() => dispatch(cancelPlanClarification(planClarificationRequest.streamId))}
                 />
               )}
+              {/* Keep the branch summary visible even when compact mode moves other panels into Activity. */}
+              {selection.status !== 'pending' && selection.status !== 'error' && currentConversationId != null &&
+                String(currentConversationId) === String(conversationIdFromUrl) && transcriptLineageId && (
+                  <BranchSubagentTimeline
+                    key={JSON.stringify([currentConversationId, transcriptLineageId])}
+                    conversationId={String(currentConversationId)}
+                    lineageId={transcriptLineageId}
+                    parentActive={streamLifecycleActive}
+                    tipId={selectedPath.at(-1)}
+                    onOpenTranscript={openSubagentTranscript}
+                    theme={customThemeEnabled ? customTheme : undefined}
+                    isDarkMode={isDarkMode}
+                  />
+                )}
               {/* Todo List / Modified Files Display */}
               <ComposerControlSlot compact={compactComposer} target={compactActivityTarget}>
               {showComposerSummaryPanels && (

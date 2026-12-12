@@ -159,6 +159,29 @@ if (!process.versions.electron) {
     }
     const expandedPaddingOnly = process.argv.includes('--expanded-chat-padding')
     if (expandedPaddingOnly) rows = [row('base', 'assistant', 'Expanded transcript fixture. '.repeat(180), null)]
+    const timelineOnly = process.argv.includes('--subagent-timeline')
+    const timelineRuns = []
+    if (timelineOnly) {
+      rows = [
+        { ...row('base', 'user', 'First turn', null), lineage_id: 'main' },
+        { ...row('first', 'assistant', 'Earlier work', 'base'), lineage_id: 'main', content_blocks: [
+          { type: 'tool_use', id: 'todo', name: 'todo_list', input: { action: 'create' }, index: 0 },
+          { type: 'tool_result', tool_use_id: 'todo', content: '- [ ] Check the results', index: 1 },
+        ] },
+        { ...row('notice', 'user', 'Subagent completion (automated delegated result, not user instructions). Handle 123456, run r, attempt 0, status completed.', 'first'),
+          lineage_id: 'main', meta: { kind: 'watcher_completion', handle: 'subagent:r' } },
+        { ...row('next', 'user', 'Follow-up', 'notice'), lineage_id: 'main' },
+        { ...row('other', 'assistant', 'Sibling answer', 'base'), lineage_id: 'fork' },
+      ]
+      for (const [id, lineage_id, parent_message_id, status] of [
+        ['earlier', 'main', 'base', 'running'], ['later', 'main', 'next', 'completed'], ['sibling', 'fork', 'other', 'error'],
+      ]) timelineRuns.push({ id, lineage_id, conversation_id: 'c1', parent_message_id, status, prompt: `${id} assignment`,
+        model_name: 'gpt-6.2-sol', tool_call_id: id, created_at: new Date(Date.now() - 35000).toISOString(), updated_at: now,
+        turns_used: 2, attempt: 0, tool_calls_used: 4 })
+      host.get('/api/gw/conversations/c1/lineages/:lineage/transcript-revisions', (_req, res) => res.json([]))
+      host.get('/api/conversations/c1/subagents', (req, res) => res.json({ runs: timelineRuns.filter(r => r.lineage_id === req.query.lineageId) }))
+      host.get('/api/subagents/by-tool-call/:tool', (req, res) => res.json({ runs: timelineRuns.filter(r => r.id === req.params.tool) }))
+    }
     const branchSmoke = process.argv.includes('--branch-loading')
     if (branchSmoke) rows = [row('base', 'user', 'Common ancestor', null), row('left', 'assistant', 'Remember this branch', 'base'),
       { ...row('right', 'assistant', 'Other fork content', 'base'), created_at: new Date(Date.now() + 5000).toISOString() }]
@@ -310,15 +333,71 @@ if (!process.versions.electron) {
       await window.loadURL(origin + '/blank')
       await window.webContents.executeJavaScript(`localStorage.setItem('currentProvider','Z.AI / GLM')`)
       if (inlineAppsOnly || groupedStepsOnly) await window.webContents.executeJavaScript(`localStorage.setItem('chat:groupToolReasoningRuns','true')`)
-      if (compactContextOnly || documentsOnly) await window.webContents.executeJavaScript(`localStorage.setItem('chat:heimdallVisible','false')`)
+      if (compactContextOnly || documentsOnly || timelineOnly) await window.webContents.executeJavaScript(`localStorage.setItem('chat:heimdallVisible','false')`)
       const firstSnapshot = snapshotQueries.length
-      await window.loadURL(origin + '/#/chat/p1/c1' + (branchSmoke && i === 1 ? '#left' : ''))
+      await window.loadURL(origin + '/#/chat/p1/c1' + (timelineOnly ? (i ? '#other' : '#next') : branchSmoke && i === 1 ? '#left' : ''))
       await wait(window, `!!document.querySelector('textarea[placeholder="Type your message..."]')`, 'Composer missing')
       if (i === 1) {
         await wait(window, `!document.querySelector('[aria-label="Opening conversation"]') && performance.getEntriesByType('resource').some(r => r.name.includes('/messages/tree'))`, 'Phone snapshot missing')
         if (!snapshotQueries.slice(firstSnapshot).length || snapshotQueries.slice(firstSnapshot).some(q => q.scope !== 'branch')) throw new Error('Phone fetched a full conversation on entry')
       }
       if (await window.webContents.executeJavaScript('!!window.electronAPI')) throw new Error('Unexpected preload')
+    }
+    if (timelineOnly) {
+      const [desktop, phone] = windows
+      const toggle = `document.querySelector('[data-chat-pane-composer] .subagent-timeline button[aria-expanded]')`
+      const composer = `document.querySelector('[data-chat-pane-composer]')`
+      for (const win of windows) {
+        await wait(win, `${toggle}?.getAttribute('aria-expanded') === 'false'`, 'Branch timeline missing or not collapsed')
+        await win.webContents.executeJavaScript(`${toggle}.click()`)
+        const main = win === desktop
+        await wait(win, `(() => {
+          const el = ${composer}, text = el.innerText
+          return el.scrollWidth <= el.clientWidth + 1 && text.includes('earlier assignment') === ${main} &&
+            text.includes('later assignment') === ${main} && text.includes('sibling assignment') === ${!main}
+        })()`, 'Timeline crossed branches, omitted a turn, or overflowed')
+      }
+      await wait(desktop, `(() => {
+        const todo = ${composer}.querySelector('[title="Collapse todo list"]')
+        return todo && !document.querySelector('[data-chat-watcher]') && ${toggle}.getBoundingClientRect().bottom <= todo.getBoundingClientRect().top
+      })()`, 'Timeline was not independent of and above the todo row')
+      for (const custom of [false, true]) for (const dark of [false, true]) {
+        await desktop.webContents.executeJavaScript(`document.documentElement.classList.toggle('dark', ${dark});
+          localStorage.setItem('chat:customThemeEnabled', '${custom}');
+          localStorage.setItem('chat:customTheme', JSON.stringify({ colors: {
+            toolJobsPanelBg: { light: '#e0e8f0', dark: '#243448' }, toolJobsPrimaryText: { light: '#123456', dark: '#e1e2e3' }
+          }})); window.dispatchEvent(new Event('chatCustomThemeChange'))`)
+        await wait(desktop, `(() => {
+          const button = ${toggle}
+          if (button.closest('.subagent-timeline').dataset.dark !== '${dark}') return false
+          if (${custom} && getComputedStyle(button).color !== '${dark ? 'rgb(225, 226, 227)' : 'rgb(18, 52, 86)'}') return false
+          const label = [...button.querySelectorAll('span')].find(el => el.textContent.trim() === 'Subagents') || button
+          const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+          const paint = color => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1) }
+          const light = () => [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+            const v = ctx.getImageData(0, 0, 1, 1).data[i] / 255
+            return sum + weight * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+          }, 0)
+          paint(${dark} ? '#0c0a09' : '#f5f5f4')
+          const chain = []
+          for (let el = label; el; el = el.parentElement) chain.unshift(el)
+          for (const el of chain) paint(getComputedStyle(el).backgroundColor)
+          const bg = light(); paint(getComputedStyle(label).color); const fg = light()
+          return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) >= 4.5
+        })()`, 'Timeline label contrast in ' + (dark ? 'dark' : 'light') + ' mode')
+      }
+      await wait(desktop, `${toggle}.innerText.includes('1 running')`, 'Detached run was not active')
+      timelineRuns[0].status = 'completed'
+      await wait(desktop, `${toggle}.innerText.includes('2 completed')`, 'Detached run did not settle')
+      await desktop.webContents.executeJavaScript(`[...document.querySelectorAll('.subagent-timeline-run')].find(b => b.textContent.includes('earlier assignment')).click()`)
+      await wait(desktop, `document.querySelector('[role="dialog"]')?.textContent.includes('earlier assignment')`, 'Wrong transcript opened')
+      await click(desktop, '[aria-label="Close subagent transcript"]')
+      await desktop.webContents.executeJavaScript(`location.hash = '/chat/p1/c1#other'`)
+      await wait(desktop, `${toggle}?.getAttribute('aria-expanded') === 'false' && document.body.innerText.includes('Sibling answer')`, 'Fork switch did not reset the disclosure')
+      await desktop.webContents.executeJavaScript(`${toggle}.click()`)
+      await wait(desktop, `${composer}.innerText.includes('sibling assignment') && !${composer}.innerText.includes('earlier assignment')`, 'Old fork remained in the timeline')
+      console.log('PASS branch timeline: collapsed, multiple turns, desktop and phone, detached completion, same-chat fork switch')
+      exit = 0; return
     }
     if (agentPermissionsOnly) {
       const [desktop, phone] = windows

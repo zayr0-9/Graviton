@@ -93,3 +93,17 @@ it('migrates default child tools without opting into spending or Claude edits, p
   expect(() => saveHostExecutionPreferences(request)).toThrow('changed')
   expect(() => saveHostExecutionPreferences({ ...request, expectedRevision: next.revision, patch: { subagent: { allowClaudeAgent: 'true' } as any } })).toThrow('Invalid')
 })
+
+it('validates and persists delegation exclusions without erasing them on older partial updates', () => {
+  const initial = readHostExecutionPreferences()
+  expect(initial.values.subagent.exclusions).toEqual([])
+  const exclusions = [{ provider: 'openrouterbyok' as const, model: null }, { provider: 'lmstudio' as const, model: 'a/b' }]
+  const saved = saveHostExecutionPreferences({ ...initial, expectedRevision: initial.revision, patch: { subagent: { ...initial.values.subagent, exclusions } } })
+  expect(readHostExecutionPreferences().values.subagent.exclusions).toEqual(exclusions)
+  const legacy = saveHostExecutionPreferences({ ...saved, expectedRevision: saved.revision, patch: { subagent: { maxTurns: 50 } as any } })
+  expect(legacy.values.subagent.exclusions).toEqual(exclusions)
+  for (const invalid of [null, ['bad'], [{ provider: 'unknown', model: null }], [{ provider: 'zai', model: ' ' }], [{ provider: 'claude' }]]) {
+    expect(() => saveHostExecutionPreferences({ ...legacy, expectedRevision: legacy.revision, patch: { subagent: { exclusions: invalid } as any } })).toThrow('Invalid')
+  }
+  expect(saveHostExecutionPreferences({ ...legacy, expectedRevision: legacy.revision, patch: { subagent: { ...legacy.values.subagent, exclusions: [] } } }).values.subagent.exclusions).toEqual([])
+})

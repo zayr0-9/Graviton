@@ -11,6 +11,9 @@ import { withToolAccess } from '../toolAccessContext.js'
 import { BUILTIN_TOOL_DEFINITIONS } from '../../../../shared/builtinToolDefinitions.js'
 import { assertToolAllowedWithoutAutoApprove, requiresAgentMode } from '../../../../shared/operationModeToolPolicy.js'
 
+const policy = vi.hoisted(() => ({ rules: [] as import('../../../../shared/hostSubagentPreferences').SubagentExclusion[] }))
+vi.mock('../hostExecutionStore.js', () => ({ readSubagentExclusions: () => policy.rules }))
+
 class FakeChild extends EventEmitter {
   stdin = new PassThrough()
   stdout = new PassThrough()
@@ -31,6 +34,7 @@ describe('claude_bridge', () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-bridge-'))
+    policy.rules = []
     children = []
     launch = vi.fn(() => { const child = new FakeChild(); children.push(child); return child })
     bridge = new ClaudeBridge(() => directory, launch as unknown as typeof spawn, () => '/fake/claude', new ClaudeSessionStore(() => path.join(directory, 'claude-config')))
@@ -296,6 +300,34 @@ describe('claude_bridge', () => {
     expect(cancellation.cancellationRequested).toBe(false)
     expect(children[0].kill).not.toHaveBeenCalled()
     children[0].reply(id)
+  })
+
+  it('filters discovery, prevents alias bypass and rechecks the persisted model on every launch', async () => {
+    const blocked = 'claude-opus-5-5'
+    const allowed = 'claude-sonnet-5-5'
+    const session = await bridge.execute({ action: 'start', model: blocked }, context)
+    policy.rules = [{ provider: 'claude', model: blocked }]
+    const result = await bridge.execute({ action: 'models' }, context)
+    expect(result.models.map((entry: any) => entry.model)).toContain(allowed)
+    expect(result.models.map((entry: any) => entry.model)).not.toContain(blocked)
+    for (const model of [blocked, 'opus', 'default', 'best', undefined]) {
+      expect(await bridge.execute({ action: 'start', model, message: 'check' }, context)).toMatchObject({ success: false, code: 'subagent_excluded' })
+    }
+    for (const action of ['send', 'resume'] as const) {
+      expect(await bridge.execute({ action, sessionId: session.sessionId, message: 'check' }, context)).toMatchObject({ success: false, code: 'subagent_excluded' })
+    }
+    expect(launch).not.toHaveBeenCalled()
+    const agent = { ...context, operationMode: 'execute' as const, agentPolicy: () => ({ maxTurns: 12, shell: false }) }
+    const started = await bridge.execute({ action: 'start', mode: 'agent', model: allowed, message: 'test' }, agent)
+    expect(started.success).toBe(true)
+    expect(launch.mock.calls[0][1]).toContain('Read,Glob,Grep,Edit,Write')
+    expect(launch.mock.calls[0][1]).toContain('Bash,PowerShell,Agent,Task,Workflow')
+    children[0].reply(started.sessionId)
+    policy.rules = [{ provider: 'claude', model: null }]
+    expect((await bridge.execute({ action: 'models' }, context)).models).toEqual([])
+    expect((await bridge.execute({ action: 'start', model: allowed, message: 'x' }, context)).success).toBe(false)
+    expect((await bridge.execute({ action: 'status', sessionId: started.sessionId }, context)).success).toBe(true)
+    expect(launch).toHaveBeenCalledOnce()
   })
 
   it('allows read-only review in Chat mode but gates unattended external delegation', () => {

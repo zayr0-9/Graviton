@@ -49,6 +49,8 @@ A live CLI registry entry with an existing process blocks direct resume (idle te
 
 ## Choose or switch models
 
+**Settings → Subagent → Provider and model exclusions** applies to bridge inference, including sends on previously attached sessions. A Claude provider block denies all launches. With any Claude model block, `models` lists only allowed explicit IDs: CLI aliases and defaults are ambiguous and are rejected. Native Agent/Task/Workflow delegation is unavailable under Claude rules because Graviton cannot verify worker models in advance. Regular Claude chats can still run, and existing jobs may be inspected or cancelled. Rules do not recall an already dispatched CLI job or control providers outside Graviton.
+
 ```json
 {"action":"models"}
 {"action":"start","name":"Patch review","model":"haiku","message":"Goal: prevent duplicate submissions. The route must return the same receipt for retried requests without changing its response shape. Review the admission guard and its concurrency test. Diff: <relevant diff>. Tests: <observed results>."}

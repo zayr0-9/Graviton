@@ -1,6 +1,6 @@
 import { getServerInternalOrigin, tryGetServerConfig } from '../serverHost.js'
 import { isLoopbackHost } from '../serverConfig.js'
-import { readHostExecutionPreferences, saveHostExecutionPreferences } from '../hostExecutionStore.js'
+import { changesDelegationPermissions, readHostExecutionPreferences, saveHostExecutionPreferences } from '../hostExecutionStore.js'
 import { getHostPromptStore } from '../hostPromptStore.js'
 import { randomUUID } from 'node:crypto'
 import { hostEpoch } from '../hostEpoch.js'
@@ -37,9 +37,7 @@ export function registerHostRuntimeRoutes(app: Express): void {
     // Preserve the browser's existing tool toggle, but never let it opt into provider routing or writable Claude jobs.
     const child = req.body?.patch?.subagent
     if (child && typeof child === 'object') {
-      const current = readHostExecutionPreferences().values.subagent
-      if ((child.allowClaudeAgent === true && !current.allowClaudeAgent) ||
-          (child.selectionMode === 'model_managed' && current.selectionMode !== 'model_managed')) {
+      if (changesDelegationPermissions(child)) {
         res.status(403).json({ error: 'Enable delegation permissions in Graviton’s desktop Settings.' })
         return
       }

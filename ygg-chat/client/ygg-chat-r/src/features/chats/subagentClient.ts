@@ -70,8 +70,9 @@ const resolveSubagentDefaults = (
   queryClient?: QueryClient | null
 ): { model: string; provider: string } => {
   const settings = loadSubagentToolSettings()
-  const configuredProvider = settings.defaultProvider?.trim() || null
-  const configuredModel = settings.defaultModel?.trim() || null
+  const manual = settings.selectionMode !== 'model_managed'
+  const configuredProvider = manual ? settings.defaultProvider?.trim() : null
+  const configuredModel = manual ? settings.defaultModel?.trim() : null
   const providerNameForResolution = configuredProvider || callerProviderName || null
 
   const resolvedProvider = resolveInheritedSubagentProvider(providerNameForResolution)

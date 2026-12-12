@@ -1,5 +1,5 @@
 import { resolveProviderRoute } from './providerRouter.js'
-import { delegationProvider, selectionError, type SubagentCatalog } from './subagentCatalog.js'
+import { assertSubagentAllowed, delegationProvider, selectionError, type SubagentCatalog } from './subagentCatalog.js'
 import { PARENT_ONLY_TOOLS } from '../../../../../shared/hostSubagentPreferences.js'
 import { DEFAULT_OPENROUTER_BYOK_MODEL } from '../providers/hyperRouterOpenRouterProvider.js'
 import { DEFAULT_DEEPSEEK_MODEL } from '../providers/hyperRouterDeepSeekProvider.js'
@@ -148,10 +148,13 @@ async function buildSubagentRequest(toolCall: ProviderToolCall, context: ToolExe
   if (!managed && [args.provider, args.model, args.reasoningEffort].some(value => value !== undefined)) {
     selectionError('user_managed', 'Settings control provider, model and reasoning. Omit these arguments.')
   }
-  const parent = context.provider || 'openaichatgpt'
+  const parent = context.provider?.trim() || 'openaichatgpt'
   const parentProvider = resolveProviderRoute(parent)
   const requestedProvider = managed ? args.provider : defaults?.defaultProvider || undefined
+  // An omitted provider always follows the calling turn, even with an explicit model.
   const provider = delegationProvider(requestedProvider === undefined ? parent : requestedProvider)
+  const exclusions = catalog?.exclusions(context) ?? defaults?.exclusions ?? []
+  assertSubagentAllowed(exclusions, provider)
   if (provider === 'claude') selectionError('use_claude_bridge', 'Claude Code runs separately. Use claude_bridge start, or select a Graviton provider.')
   const providerDefault = provider === 'lmstudio' ? process.env.LMSTUDIO_MODEL || 'local-model'
     : provider === 'zai' ? process.env.ZAI_MODEL || 'glm-5.1'
@@ -166,6 +169,7 @@ async function buildSubagentRequest(toolCall: ProviderToolCall, context: ToolExe
     selection = await catalog.select(provider, args.model === undefined ? inherited : args.model, args.reasoningEffort, context)
   }
   const modelName = selection?.modelName ?? (defaults?.defaultModel || inherited || providerDefault)
+  assertSubagentAllowed(exclusions, provider, modelName)
 
   // Docs §6: an `agent_type` selects a `<configDir>/agents/<name>.md` definition.
   const agentTypeRaw =

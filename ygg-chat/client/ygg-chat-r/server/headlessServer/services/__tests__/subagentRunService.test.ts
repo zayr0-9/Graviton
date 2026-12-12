@@ -206,6 +206,7 @@ class FakeRunSessionRegistry {
 }
 
 function buildService(opts: {
+  exclusions?: () => import('../../../../../../shared/hostSubagentPreferences').SubagentExclusion[]
   providerRouter: FakeProviderRouter
   runRepo: FakeRunRepo
   streamingRunRepo: FakeStreamingRunRepo
@@ -216,6 +217,7 @@ function buildService(opts: {
   runSessions?: FakeRunSessionRegistry
 }): SubagentRunService {
   return new SubagentRunService({
+    exclusions: opts.exclusions,
     runRepo: opts.runRepo as unknown as SubagentRunRepo,
     streamingRunRepo: opts.streamingRunRepo as unknown as StreamingRunRepo,
     providerRouter: opts.providerRouter as unknown as ProviderRouter,
@@ -296,6 +298,13 @@ describe('SubagentRunService', () => {
       metadata: { subagent_run_id: runId },
     })
     expect(streamingRunRepo.finishCalls[0]).toMatchObject({ status: 'completed' })
+  })
+
+  it.each(['openai/gpt-6-nano', 'anthropic/claude-haiku-5-5'])('makes the scout-only role explicit for %s', async modelName => {
+    const providerRouter = new FakeProviderRouter()
+    const service = buildService({ providerRouter, runRepo: new FakeRunRepo(), streamingRunRepo: new FakeStreamingRunRepo() })
+    await service.runForTool(baseRequest({ provider: 'openrouterbyok', modelName }), new AbortController().signal)
+    expect(providerRouter.calls[0].input.systemPrompt).toContain('Never implement changes')
   })
 
   it('returns the terminal result to a server-owned parent tool call', async () => {
@@ -795,6 +804,34 @@ describe('SubagentRunService', () => {
     runRepo.updateRun(runId, { status: opts.status ?? 'error', error: 'boom' })
     return runId
   }
+
+  it('checks current rules before direct or detached runs and before reopening the saved route', async () => {
+    const providerRouter = new FakeProviderRouter()
+    const runRepo = new FakeRunRepo()
+    const service = buildService({ providerRouter, runRepo, streamingRunRepo: new FakeStreamingRunRepo(),
+      exclusions: () => [{ provider: 'openaichatgpt', model: 'gpt-5.6-sol' }] })
+    const request = baseRequest({ provider: 'openai', modelName: 'openaichatgpt/GPT-5.6-SOL' })
+    await expect(service.run(request, vi.fn(), new AbortController().signal)).rejects.toThrow('subagent_excluded')
+    await expect(service.spawnDetached(request)).rejects.toThrow('subagent_excluded')
+    expect(runRepo.runs.size).toBe(0)
+    const runId = seedTerminatedRun(runRepo, { status: 'aborted' })
+    await expect(service.resumeDetached(runId, baseRequest({ provider: 'lmstudio' }))).rejects.toThrow('subagent_excluded')
+    expect(runRepo.getRunById(runId).status).toBe('aborted')
+    expect(providerRouter.calls).toHaveLength(0)
+    await service.runForTool(baseRequest({ provider: 'lmstudio' }), new AbortController().signal)
+    expect(providerRouter.calls[0].provider).toBe('lmstudio')
+  })
+
+  it('stops before sending a subsequent inference if access changes between child turns', async () => {
+    const providerRouter = new FakeProviderRouter()
+    providerRouter.enqueue({ content: '', toolCalls: [{ id: 'x', name: 'read_file', arguments: { path: 'a' } }] })
+    let blocked = false
+    const service = buildService({ providerRouter, runRepo: new FakeRunRepo(), streamingRunRepo: new FakeStreamingRunRepo(),
+      exclusions: () => blocked ? [{ provider: 'openaichatgpt', model: null }] : [],
+      toolExecutor: async () => { blocked = true; return 'done' } })
+    await expect(service.runForTool(baseRequest(), new AbortController().signal)).rejects.toThrow('subagent_excluded')
+    expect(providerRouter.calls).toHaveLength(1)
+  })
 
   it('resumes a terminated run from its persisted transcript (rebuilt history, budget carried)', async () => {
     const providerRouter = new FakeProviderRouter()

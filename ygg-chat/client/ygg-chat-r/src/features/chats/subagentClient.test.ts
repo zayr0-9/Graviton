@@ -10,6 +10,7 @@ vi.mock('../../helpers/operationModePromptStorage', () => ({
 }))
 
 const settings = {
+  selectionMode: 'user_managed',
   enabledTools: ['*'],
   orchestratorEnabled: true,
   maxTurns: 42,
@@ -93,6 +94,7 @@ const baseContext = () => ({
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  settings.selectionMode = 'user_managed'
   settings.defaultProvider = null
   settings.defaultModel = null
   settings.orchestratorEnabled = true
@@ -200,6 +202,20 @@ describe('executeSubagentCall request building', () => {
 
     await executeSubagentCall({ id: 'c', arguments: { prompt: 'x' } }, baseContext())
     expect(capturedBody.tools).toEqual([])
+  })
+
+  it('ignores saved manual routing for a model-managed calling provider', async () => {
+    settings.defaultProvider = 'OpenAI (ChatGPT)'
+    settings.defaultModel = 'manual'
+    settings.selectionMode = 'model_managed'
+    const fetch = vi.fn(async (_url: string, init: any) => {
+      expect(JSON.parse(init.body).provider).toBe('openrouterbyok')
+      expect(JSON.parse(init.body).modelName).not.toBe('manual')
+      return sseResponse([ev({ type: 'complete', result: 'ok' })])
+    })
+    vi.stubGlobal('fetch', fetch)
+    await executeSubagentCall({ id: 'child', arguments: { prompt: 'Scout' } }, { ...baseContext(), callerProvider: 'OpenRouter BYOK' })
+    expect(fetch).toHaveBeenCalledOnce()
   })
 
   it('maps a legacy OpenRouter caller to the BYOK provider', async () => {

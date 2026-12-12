@@ -94,7 +94,7 @@ it('cannot change Claude Code hook permissions through HTTP, even with valid rev
 it('does not accept external opt-in to writable Claude jobs or cross-provider routing', async () => {
   const url = `${await start()}/api/host/execution-preferences`
   const snapshot = await (await fetch(url)).json()
-  for (const patch of [{ allowClaudeAgent: true }, { selectionMode: 'model_managed' }]) {
+  for (const patch of [{ allowClaudeAgent: true }, { selectionMode: 'model_managed' }, { exclusions: [{ provider: 'zai', model: null }] }]) {
     const response = await fetch(url, { method: 'PATCH', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ hostId: snapshot.hostId, epoch: snapshot.epoch, expectedRevision: snapshot.revision,
         patch: { subagent: { ...snapshot.values.subagent, ...patch } } }) })

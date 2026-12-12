@@ -2,6 +2,9 @@ import { isHostClient, isNativeShell } from '../platform/clientCapabilities'
 import { isClaudeProvider } from '../../../../shared/claudeProvider'
 import { useSettingsSectionThemeColors } from '../components/SettingsPane/settingsSectionTheme'
 import { ProviderModelSettings } from '../components/SettingsPane/ProviderModelSettings'
+import { SubagentExclusions } from '../components/SettingsPane/SubagentExclusions'
+import { isSubagentExcluded, type SubagentProvider } from '../../../../shared/hostSubagentPreferences'
+import providerCatalog from '../../../../shared/providers.json'
 import type { HostNetworkBinding, HostNetworkBindingStatus } from '../../../../shared/hostNetworkBinding'
 import MatrixBackgroundSettings from '../components/MatrixBackgroundSettings'
 import { HOST_EXECUTION_CHANGED } from '../services/hostExecutionClient'
@@ -495,11 +498,16 @@ const Settings: React.FC = () => {
   const subagentProviderForModels = subagentSettings.defaultProvider || providers.currentProvider || 'OpenAI (ChatGPT)'
   const modelManaged = subagentSettings.selectionMode === 'model_managed'
   const subagentColors = useSettingsSectionThemeColors()
-  const { data: subagentModelsData } = useModels(modelManaged || isClaudeProvider(subagentProviderForModels) ? null : subagentProviderForModels)
+  const blockedProviders = subagentSettings.exclusions.flatMap(rule => rule.model === null ? [providerCatalog.providers[rule.provider].name] : [])
+  const selectedProviderId = (Object.keys(providerCatalog.providers) as SubagentProvider[]).find(id =>
+    id === subagentProviderForModels || providerCatalog.providers[id].name === subagentProviderForModels)
+  const providerBlocked = !!selectedProviderId && isSubagentExcluded(subagentSettings.exclusions, selectedProviderId)
+  const { data: subagentModelsData } = useModels(modelManaged || providerBlocked || isClaudeProvider(subagentProviderForModels) ? null : subagentProviderForModels)
   const selectedSubagentModel = subagentModelsData?.models?.find(
     model => model.id === subagentSettings.defaultModel || model.name === subagentSettings.defaultModel
   )
   const selectedSubagentModelValue = selectedSubagentModel?.id || subagentSettings.defaultModel || ''
+  const modelBlocked = (id: string) => !!selectedProviderId && isSubagentExcluded(subagentSettings.exclusions, selectedProviderId, id)
   const defaultChatModePrompt = getDefaultChatModePrompt()
   const selectedChatModePrompt =
     operationModePromptSettings.selectedChatPromptId === DEFAULT_CHAT_MODE_PROMPT_ID
@@ -3334,7 +3342,7 @@ const Settings: React.FC = () => {
           <SettingsSection
             title='Subagent'
             description='Choose how Graviton delegates work.'
-            features={['Model selection', 'Provider', 'Reasoning', 'Max turns', 'Tool calls', 'Claude bridge']}
+            features={['Model selection', 'Provider', 'Model exclusions', 'Block provider', 'Reasoning', 'Max turns', 'Tool calls', 'Claude bridge']}
           >
             <div className='flex flex-col gap-4'>
               <div className='flex flex-col gap-2'>
@@ -3347,7 +3355,7 @@ const Settings: React.FC = () => {
                   className='max-w-xs'
                 />
                 {modelManaged && <p className='text-sm text-stone-700 dark:text-stone-300' style={{ color: subagentColors?.bodyText }}>
-                  The parent can send tasks and workspace context to any connected provider and choose the model and reasoning per task. Provider charges may apply. Your manual choices are saved.
+                  The parent can choose an allowed provider, model and reasoning level for each task. If it omits the provider, the child follows the calling chat. Provider charges may apply. Your manual choices are saved.
                 </p>}
               </div>
               {!modelManaged && <>
@@ -3360,6 +3368,7 @@ const Settings: React.FC = () => {
                 </div>
                 <Select
                   value={subagentSettings.defaultProvider || '@inherit'}
+                  disabledOptions={blockedProviders}
                   onChange={value => handleSubagentProviderChange(value === '@inherit' ? '' : value)}
                   options={[
                     { value: '@inherit', label: 'Follow current chat provider' },
@@ -3386,6 +3395,8 @@ const Settings: React.FC = () => {
                 </div>
                 <Select
                   value={selectedSubagentModelValue || '@inherit'}
+                  disabled={providerBlocked}
+                  disabledOptions={(subagentModelsData?.models ?? []).map(model => model.id || model.name).filter(modelBlocked)}
                   onChange={value => handleSubagentModelChange(value === '@inherit' ? '' : value)}
                   searchBarVisible
                   options={[
@@ -3404,6 +3415,11 @@ const Settings: React.FC = () => {
                 <p className='text-xs text-stone-500 dark:text-stone-400'>
                   Current model list provider: <code>{subagentProviderForModels}</code>.
                 </p>
+                {(providerBlocked || (selectedSubagentModelValue && modelBlocked(selectedSubagentModelValue))) && (
+                  <p role='status' className='text-sm text-stone-800 dark:text-stone-200' style={{ color: subagentColors?.titleText }}>
+                    This selection is blocked. Choose another route or remove the exclusion before delegating.
+                  </p>
+                )}
               </div>
 
               <div className='flex flex-col gap-2 pt-2'>
@@ -3425,6 +3441,8 @@ const Settings: React.FC = () => {
               </div>
 
               </>}
+              <SubagentExclusions rules={subagentSettings.exclusions}
+                onSave={exclusions => persistSubagentSettings({ ...subagentSettings, exclusions }, 'Subagent exclusions updated.')} />
               <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between pt-2 pt-2'>
                 <div>
                   <p className='text-base font-medium text-stone-900 dark:text-stone-100'>Subagent Max Turns</p>

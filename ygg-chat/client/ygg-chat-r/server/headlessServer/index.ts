@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { getServerTempDir } from '../serverHost.js'
 import { configureSnapshotScratch, disposeSnapshotScratch } from './services/snapshotPayloadStore.js'
 import { DecisionReceiptRepo } from './persistence/decisionReceiptRepo.js'
-import { applyHostProviderEnvironment, onHostExecutionPreferencesSaved, readHostExecutionPreferences } from '../hostExecutionStore.js'
+import { applyHostProviderEnvironment, onHostExecutionPreferencesSaved, readHostExecutionPreferences, readSubagentExclusions } from '../hostExecutionStore.js'
 import { RunSnapshotProjector } from './services/runSnapshotProjector.js'
 import { OperationReceiptRepo } from './persistence/operationReceiptRepo.js'
 import { RunAdmissionService } from './services/runAdmissionService.js'
@@ -410,6 +410,7 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
   const multiCallToolExecutor = createMultiCallDispatchExecutor(createReplDispatchExecutor(createContextStatusExecutor(
     createOperationModeSwitchExecutor(watcherExecutor))))
   const subagentRunService = new SubagentRunService({
+    exclusions: readSubagentExclusions,
     statements: deps.statements,
     tokenStore,
     providerRouter,
@@ -438,7 +439,7 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
   //   subagent_manager (global async manager, branch-scoped) -> subagent (legacy
   //   blocking dispatch) -> multiCall/leaf. Both interceptors see the full
   //   ToolExecutionContext (incl. lineageId) that the registry path would drop.
-  const catalog = new SubagentCatalog({ registry: providerModels, tokenStore })
+  const catalog = new SubagentCatalog({ registry: providerModels, tokenStore, exclusions: readSubagentExclusions })
   const subagentDispatchExecutor = createSubagentDispatchExecutor({
     catalog,
     leafExecutor: multiCallToolExecutor,
@@ -478,6 +479,7 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
     hookRunner: runHookRequest,
     claudeNativeMcp: () => readHostExecutionPreferences().values.claudeMcp,
     allowClaudeNativeHooks: () => readHostExecutionPreferences().values.allowClaudeNativeHooks,
+    restrictClaudeWorkers: () => readSubagentExclusions().some(rule => rule.provider === 'claude'),
     // Claude CLIs stay open between turns of a branch (GRAVITON_CLAUDE_WARM_IDLE_MS=0 turns it off).
     claudeWarm: claudeWarmConfigFromEnv(),
     // Graviton tools reach Claude as the `graviton` MCP server, following Settings → Tools live.

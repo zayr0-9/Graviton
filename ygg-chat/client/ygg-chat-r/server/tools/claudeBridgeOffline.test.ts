@@ -56,7 +56,7 @@ it.skipIf(process.env.CLAUDE_BRIDGE_OFFLINE_TEST !== '1')('runs a restricted nat
     HOME: profile, CLAUDE_CONFIG_DIR: profile, PATH: process.env.PATH,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`, ANTHROPIC_API_KEY: 'offline-fixture', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   } })) as typeof spawn
-  const bridge = new ClaudeBridge(() => profile, launch, () => binary, new ClaudeSessionStore(() => profile))
+  const bridge = new ClaudeBridge(() => profile, launch, () => binary, new ClaudeSessionStore(() => profile), () => [])
   const context = { conversationId: 'fixture', rootPath: workspace, operationMode: 'execute' as const, agentPolicy: () => ({ maxTurns: 5, shell: false }) }
   try {
     const started = await bridge.execute({ action: 'start', mode: 'agent', message: 'fixture-parent', effort: 'high', timeoutMs: 18000 }, context)

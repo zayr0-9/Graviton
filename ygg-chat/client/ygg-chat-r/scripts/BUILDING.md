@@ -4,6 +4,24 @@
 release targets, signing settings, updater metadata and native rebuild remain
 unchanged. Windows/Linux/CI packaging use the same dependency filter.
 
+## macOS builds in time-limited shells
+
+The normal `npm run build:mac` is fine in an unrestricted terminal. In Graviton's 180-second shell, use the equivalent stages **from the start**, one command per tool call, in order, from `ygg-chat/client/ygg-chat-r`. Do not run competing builds or tests alongside them. Check the current `package.json` and `scripts/build-electron.mjs` if the script changes.
+
+Before packaging, make sure both `ygg-chat/node_modules` and `client/ygg-chat-r/node_modules` are real directories in this worktree. Symlinking these directories to another checkout can make electron-builder omit hoisted native dependencies even on exit code 0. Normal workspace links inside those directories are expected.
+
+```sh
+NODE_OPTIONS=--max-old-space-size=6144 npm run build:electron
+NODE_OPTIONS=--max-old-space-size=6144 npm run build:electron:main
+NODE_OPTIONS=--max-old-space-size=6144 npm run build:browser-client
+node_modules/.bin/electron-builder --mac dir --publish never
+node scripts/test-packaged-browser.cjs
+node_modules/.bin/electron-builder --mac zip --prepackaged release/mac-arm64/Graviton.app --publish never
+unzip -tq "release/Graviton-$(node -p 'require("./package.json").version')-mac-arm64.zip"
+```
+
+These paths and the smoke script target Apple Silicon. Use the actual architecture and output paths on other Macs. Leave native rebuilding enabled unless the installed binaries have already been verified against the target Electron ABI and architecture; only then may the directory stage use `--config.npmRebuild=false`. Never use `--prepackaged` with a stale or unverified app. If a stage times out, confirm the process has stopped, check source freshness, then rerun the unfinished stage. Check the ZIP, version, signature and packaged native modules; an intact ZIP alone does not prove a usable app.
+
 ## Update feed (GitHub Releases)
 
 `electron-builder.json` publishes with `provider: github` (`zayr0-9/Graviton`), which

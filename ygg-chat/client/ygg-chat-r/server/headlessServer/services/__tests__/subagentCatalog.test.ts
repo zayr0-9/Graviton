@@ -56,6 +56,39 @@ describe('host delegation discovery', () => {
     expect(changed.providers.map((p: any) => p.id).sort()).toEqual(['deepseek', 'openrouterbyok'])
   })
 
+  it('inherits the calling provider even with a model override, ignoring saved manual defaults', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'test')
+    const { call, runForTool, spawnDetached } = setup()
+    const ctx = { ...parent, provider: 'openrouter', modelName: 'lab/model-0' }
+    await call({ prompt: 'inline', model: 'lab/model-1' }, ctx)
+    await call({ action: 'spawn', prompt: 'detached' }, ctx)
+    expect(runForTool.mock.calls[0][0]).toMatchObject({ provider: 'openrouterbyok', modelName: 'lab/model-1' })
+    expect(spawnDetached.mock.calls[0][0]).toMatchObject({ provider: 'openrouterbyok', modelName: 'lab/model-0' })
+  })
+
+  it('omits excluded providers before probing, filters pairs before paging and rejects blocked defaults', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'test')
+    const { call, claudeReady, runForTool, spawnDetached } = setup()
+    const ctx: ToolExecutionContext = { ...parent, subagentDefaults: { ...parent.subagentDefaults!, exclusions: [
+      { provider: 'claude', model: null }, { provider: 'openaichatgpt', model: 'gpt-6-sol' },
+      { provider: 'openrouterbyok', model: 'lab/model-0' }, { provider: 'lmstudio', model: 'local' },
+    ] } }
+    expect((await call({ action: 'providers' }, ctx)).providers.map((row: any) => row.id)).not.toContain('claude')
+    await expect(call({ action: 'search_models', provider: 'Claude Code', query: 'opus' }, ctx)).rejects.toThrow('subagent_excluded')
+    expect(claudeReady).not.toHaveBeenCalled()
+    const result = await call({ action: 'search_models', query: 'lab/model', provider: 'openrouter', limit: 1 }, ctx)
+    expect(result).toMatchObject({ totalCount: 399, nextOffset: 1, models: [{ id: 'lab/model-1' }] })
+    await expect(call({ prompt: 'inherited' }, ctx)).rejects.toThrow('subagent_excluded')
+    await expect(call({ action: 'spawn', prompt: 'default', provider: 'lmstudio' }, ctx)).rejects.toThrow('subagent_excluded')
+    await expect(call({ action: 'spawn', prompt: 'explicit', provider: 'openrouter', model: 'lab/model-0' }, ctx)).rejects.toThrow('subagent_excluded')
+    await expect(call({ prompt: 'manual' }, { ...ctx, subagentDefaults: { ...ctx.subagentDefaults!, selectionMode: 'user_managed',
+      defaultProvider: 'OpenAI (ChatGPT)', defaultModel: 'openaichatgpt/GPT 6 Sol' } })).rejects.toThrow('subagent_excluded')
+    expect(runForTool).not.toHaveBeenCalled()
+    expect(spawnDetached).not.toHaveBeenCalled()
+    await call({ prompt: 'allowed', model: 'gpt-6.2-sol' }, ctx)
+    expect(runForTool).toHaveBeenCalledOnce()
+  })
+
   it('filters before pagination and avoids probing unrelated providers', async () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'test')
     const { call, claudeReady, localModels, read } = setup()

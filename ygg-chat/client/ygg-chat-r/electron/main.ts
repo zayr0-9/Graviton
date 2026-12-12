@@ -1,6 +1,6 @@
 import { createNativeHostSessionInstaller } from './nativeHostSession.js'
 import { TerminalService } from '../server/terminal/terminalService.js'
-import { readHostExecutionPreferences, saveHostExecutionPreferences, importHostExecutionPreferences } from '../server/hostExecutionStore.js'
+import { changesDelegationPermissions, readHostExecutionPreferences, saveHostExecutionPreferences, importHostExecutionPreferences } from '../server/hostExecutionStore.js'
 import { getHostPromptStore } from '../server/hostPromptStore.js'
 import { ensureProviderModelsFile } from '../server/providerModelRegistry.js'
 import { getAuthManager, publicAuthState, disconnectAuth, importLegacyRenderer } from '../server/auth/runtime.js'
@@ -1374,9 +1374,7 @@ promptHandle('execution-preferences:read', () => readHostExecutionPreferences())
 promptHandle('execution-preferences:save', (event, request) => {
   const child = request?.patch?.subagent
   if (child && event.sender !== mainWindow?.webContents) {
-    const current = readHostExecutionPreferences().values.subagent
-    if ((child.allowClaudeAgent === true && !current.allowClaudeAgent) ||
-        (child.selectionMode === 'model_managed' && current.selectionMode !== 'model_managed')) {
+    if (changesDelegationPermissions(child)) {
       throw new Error('Enable delegation permissions in the main Graviton window.')
     }
   }

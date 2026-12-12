@@ -37,6 +37,21 @@ export function readHostExecutionPreferences(): HostExecutionSnapshot {
   catch { values = normalizeHostExecutionPreferences({}); repairNeeded = 'Host execution settings need repair or a newer version. Original settings are preserved; saving is disabled.' }
   return { hostId, epoch, revision: current?.revision ?? 0, revisions: Object.fromEntries(Object.keys(values).map(key => [key, current?.revisions?.[key as keyof HostExecutionPreferences] ?? current?.revision ?? 0])), values, ...(repairNeeded ? { repairNeeded } : {}) }
 }
+// Always read the host, not a caller-supplied policy or a stale parent-run snapshot.
+export function readSubagentExclusions() {
+  const { values, repairNeeded } = readHostExecutionPreferences()
+  if (repairNeeded) throw new Error(repairNeeded)
+  return values.subagent.exclusions
+}
+
+// An older renderer sending a whole subagent record without exclusions must not clear them.
+export function changesDelegationPermissions(child: Partial<HostExecutionPreferences['subagent']> | null) {
+  const current = readHostExecutionPreferences().values.subagent
+  return (child?.allowClaudeAgent === true && !current.allowClaudeAgent) ||
+    (child?.selectionMode === 'model_managed' && current.selectionMode !== 'model_managed') ||
+    (child?.exclusions !== undefined && JSON.stringify(child.exclusions) !== JSON.stringify(current.exclusions))
+}
+
 export function saveHostExecutionPreferences(request: { hostId: string; epoch: string; expectedRevision: number; expectedRevisions?: HostExecutionSnapshot['revisions']; patch: Partial<HostExecutionPreferences> }): HostExecutionSnapshot {
   const current = readHostExecutionPreferences()
   if (current.repairNeeded) throw new Error(current.repairNeeded)
@@ -45,7 +60,9 @@ export function saveHostExecutionPreferences(request: { hostId: string; epoch: s
   const stale = request.expectedRevisions ? domains.some(key => request.expectedRevisions?.[key] !== current.revisions?.[key]) : request.expectedRevision !== current.revision
   if (request.hostId !== current.hostId || request.epoch !== current.epoch || stale)
     throw new Error('Host settings changed. Reload settings before saving; your edits have not been applied.')
+  if (domains.includes('subagent')) validateHostSubagentPreferences(request.patch.subagent)
   const values = normalizeHostExecutionPreferences({ ...current.values, ...request.patch,
+    ...(request.patch.subagent ? { subagent: { ...current.values.subagent, ...request.patch.subagent } } : {}),
     ...(request.patch.tools ? { tools: { ...current.values.tools, ...request.patch.tools } } : {}) })
   const prior = getSettingsStore().get(KEY) as Stored | undefined
   const revisions = { ...current.revisions }
