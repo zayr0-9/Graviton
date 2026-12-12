@@ -8,6 +8,25 @@ Historical gaps have been reconstructed from Git tags, app-version changes, and 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
+### Added
+
+- Track Graviton subagents across turns in a collapsed timeline above the composer. Expand it to compare start times, elapsed time, models and status, or open a transcript. Only the selected fork's runs appear.
+- Choose whether you or the parent model selects subagent routes, exclude providers or models, send follow-up instructions to running agents and resume interrupted work.
+- Discover and continue local Claude Code sessions, use native plan mode and connect configured MCP tools.
+- Work with files, Git changes and terminal sessions in the workspace dock. Paste or attach supported documents to include their text in a message.
+
+### Changed
+
+- Graviton runs locally with a shared desktop and browser interface. The compact composer keeps controls accessible on narrow screens.
+- The agents window and fork previews make it easier to follow work across conversations. Successful subagent completions no longer add a redundant chip to the chat; failures remain visible.
+
+### Fixed
+
+- Keep detached subagent status current after the parent turn ends and isolate results when switching forks.
+- Use a Visual Studio 2022 runner for Windows native module builds and check the C++ toolchain before packaging.
+
 ## [0.3.28]
 
 Pending release. Includes current work on `feat/heimdall-edge-resize` after the 0.3.27 checkpoint.
