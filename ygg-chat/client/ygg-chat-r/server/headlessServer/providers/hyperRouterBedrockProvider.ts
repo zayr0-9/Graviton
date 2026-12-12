@@ -93,6 +93,10 @@ function credentialsFromEnv(): BedrockCredentials {
   }
 }
 
+export function hasBedrockCredentials(store: Pick<ProviderTokenStore, 'getLatest'>): boolean {
+  return hasUsableCredentials(mergeCredentials(credentialsFromRecord(store.getLatest('bedrock')), credentialsFromEnv()))
+}
+
 export class HyperRouterBedrockProvider implements HeadlessProvider {
   readonly name = 'bedrock'
   private readonly tokenStore?: ProviderTokenStore

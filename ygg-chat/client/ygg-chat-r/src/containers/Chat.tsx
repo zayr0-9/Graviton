@@ -388,13 +388,6 @@ const COMPOSER_SLASH_COMMANDS = [
   'status-openai',
   'compact',
   'revise',
-  'bench on',
-  'bench off',
-  'bench status',
-  'bench export',
-  'bench reset',
-  'theme-demo on',
-  'theme-demo off',
 ]
 const DERIVED_RENDER_CACHE_LIMIT = 40
 const ACTION_POPOVER_SELECT_DROPDOWN_Z_INDEX = 100001

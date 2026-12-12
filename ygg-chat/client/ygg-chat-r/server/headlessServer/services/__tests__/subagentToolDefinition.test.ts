@@ -2,11 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { BUILTIN_TOOL_DEFINITIONS } from '../../../../../../shared/builtinToolDefinitions'
 
 describe('subagent tool definition', () => {
-  it('uses the configured default model instead of exposing a model argument', () => {
-    const subagent = BUILTIN_TOOL_DEFINITIONS.find(tool => tool.name === 'subagent')
-
-    expect(subagent).toBeDefined()
-    expect(subagent?.inputSchema.properties).not.toHaveProperty('model')
+  it.each(['subagent', 'subagent_manager'])('exposes selection and exclusion arguments without a model dump: %s', name => {
+    const properties = BUILTIN_TOOL_DEFINITIONS.find(tool => tool.name === name)!.inputSchema.properties
+    expect(properties.model).toMatchObject({ type: 'string' })
+    expect(properties.model).not.toHaveProperty('enum')
+    expect(properties).toHaveProperty('provider')
+    expect(properties.reasoningEffort.enum).toContain('max')
+    expect(properties).toHaveProperty('excludeTools')
+    expect(properties).not.toHaveProperty('tools')
+    expect(properties).not.toHaveProperty('orchestratorMode')
+    if (name === 'subagent_manager') {
+      expect(properties.action.enum).toEqual(expect.arrayContaining(['providers', 'search_models']))
+      expect(properties.limit.maximum).toBe(25)
+    }
   })
 
   it('exposes manager wait as a handle-scoped action', () => {
@@ -32,7 +40,7 @@ describe('subagent tool definition', () => {
     expect(subagent?.inputSchema.properties).not.toHaveProperty('resume')
     // Retained arguments the thin client maps to the request contract.
     expect(subagent?.inputSchema.properties).toHaveProperty('prompt')
-    expect(subagent?.inputSchema.properties).toHaveProperty('tools')
+    expect(subagent?.inputSchema.properties).toHaveProperty('excludeTools')
     expect(subagent?.inputSchema.properties).not.toHaveProperty('inheritAutoApprove')
   })
 })

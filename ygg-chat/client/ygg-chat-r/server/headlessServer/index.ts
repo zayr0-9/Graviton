@@ -40,6 +40,9 @@ import { runHookRequest } from '../hooks/hookRunner.js'
 import { ChatOrchestrator } from './services/chatOrchestrator.js'
 import { DecisionBroker } from './services/decisionBroker.js'
 import { RunSessionRegistry } from './services/runSessionRegistry.js'
+import { PARENT_ONLY_TOOLS } from '../../../../shared/hostSubagentPreferences.js'
+import { SubagentCatalog } from './services/subagentCatalog.js'
+import { enabledGravitonTools } from './services/claudeGravitonTools.js'
 import { SubagentRunService } from './services/subagentRunService.js'
 import { createSubagentDispatchExecutor, createSubagentManagerExecutor } from './services/subagentToolExecutor.js'
 import { claudeBridge } from '../tools/claudeBridge.js'
@@ -91,6 +94,8 @@ const HEADLESS_RUNTIME_BUILTIN_TOOL_NAMES = new Set([
   'plan_md',
   'fetch_notes',
   'fetch_chats',
+  'internalLink',
+  'view_image',
   'context_status',
   'revise_transcript',
   'switch_mode',
@@ -151,42 +156,16 @@ const resolveDefaultInferenceTools = (): InferenceToolDefinition[] => {
   return dedupeToolsByName(tools)
 }
 
-// Delegation tools are always excluded (no nested subagents or external reviewers).
-// switch_mode too: a child inherits its parent's mode and has no live mode control.
-const SUBAGENT_EXCLUDED_TOOL_NAMES = new Set(['subagent', 'subagent_manager', 'claude_bridge', 'switch_mode', 'revise_transcript'])
-
-// These orchestration tools are always exposed to a child, including when a
-// parent supplies an explicit tool whitelist.
-const REQUIRED_SUBAGENT_TOOL_NAMES = new Set(['multi_call', 'repl'])
-
-// Default tool set when a subagent request omits `tools`. Mirrors the renderer's
-// DEFAULT_SUBAGENT_TOOLS; every name here is in HEADLESS_RUNTIME_BUILTIN_TOOL_NAMES.
-const DEFAULT_SUBAGENT_TOOL_NAMES = [
-  'read_file',
-  'read_files',
-  'glob',
-  'ripgrep',
-  'browse_web',
-  'brave_search',
-  'edit_file',
-  'multi_edit',
-  'multi_call',
-  'create_file',
-  'delete_file',
-  'bash',
-]
-
+// Resolve against the current host as well as the parent's launch snapshot. An explicit [] stays empty.
 const resolveInferenceToolsByName = (
   names: string[] | undefined
 ): { tools: InferenceToolDefinition[]; resolvedNames: string[]; unknownNames: string[] } => {
-  // Host-gated names drop out of the default set so they are not reported
-  // as unknown on hosts that cannot run them.
-  const requested = Array.isArray(names) ? names : DEFAULT_SUBAGENT_TOOL_NAMES.filter(isBuiltInToolAvailable)
-  const wanted = new Set([
-    ...requested.filter(name => typeof name === 'string' && !SUBAGENT_EXCLUDED_TOOL_NAMES.has(name)),
-    ...REQUIRED_SUBAGENT_TOOL_NAMES,
-  ])
-  const available = resolveDefaultInferenceTools()
+  const { values, repairNeeded } = readHostExecutionPreferences()
+  const saved = values.subagent.enabledTools
+  const available = repairNeeded || !values.subagent.orchestratorEnabled ? []
+    : enabledGravitonTools(getBuiltInInferenceTools(), values.tools).filter(tool =>
+      !PARENT_ONLY_TOOLS.has(tool.name) && (saved.includes('*') || saved.includes(tool.name)))
+  const wanted = new Set(names ?? available.map(tool => tool.name))
   const tools = available.filter(tool => wanted.has(tool.name))
   const resolvedNames = tools.map(tool => tool.name)
   const resolvedSet = new Set(resolvedNames)
@@ -403,17 +382,30 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
   registerGatewayRoutes(app, { db: deps.db, statements: deps.statements })
 
 
-  const bridgeWaitExecutor: ToolExecutor = async (call, context) => {
+  const bridgeExecutor: ToolExecutor = async (call, context) => {
     if (call.name !== 'claude_bridge') return executeToolViaOrchestrator(call, context)
     const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments
-    if (args?.action !== 'wait') return executeToolViaOrchestrator(call, context)
+    if (args?.action !== 'wait' && args?.mode !== 'agent') return executeToolViaOrchestrator(call, context)
     return withToolAccess(context.fullAccess, () => claudeBridge.execute(args, {
-      ...context, rootPath: context.rootPath ?? undefined,
+      ...context, rootPath: context.rootPath ?? undefined, toolCallId: call.id,
+      // This callback cannot be supplied through model arguments or the tool-jobs API.
+      agentPolicy: () => {
+        const { values, repairNeeded } = readHostExecutionPreferences()
+        const parent = context.subagentDefaults
+        const enabled = (name: string) => context.allowedToolNames?.has(name) && values.tools[name] !== false
+        if (repairNeeded || !parent?.allowClaudeAgent || !parent.orchestratorEnabled || context.replOwnerId ||
+            !values.subagent.allowClaudeAgent || !values.subagent.orchestratorEnabled ||
+            !['claude_bridge', 'edit_file', 'create_file'].every(enabled)) {
+          throw new Error('Claude agent jobs need desktop Settings → Subagent → Allow Claude agent edits and enabled bridge, edit and create tools. Start a new turn after enabling.')
+        }
+        return { maxTurns: Math.min(parent.maxTurns, values.subagent.maxTurns),
+          shell: context.fullAccess === true && context.autoApprove === true && enabled('bash') === true }
+      },
       registerWait: (jobId, completion) => watchService.registerBridgeJob(jobId, completion, context,
         deps.statements.getConversationById?.get(context.conversationId)?.project_id ?? null, call.id),
     }), context.additionalRoots)
   }
-  const watcherExecutor = createWatchExecutor(bridgeWaitExecutor, watchService,
+  const watcherExecutor = createWatchExecutor(bridgeExecutor, watchService,
     id => deps.statements.getConversationById?.get(id)?.project_id ?? null)
   const multiCallToolExecutor = createMultiCallDispatchExecutor(createReplDispatchExecutor(createContextStatusExecutor(
     createOperationModeSwitchExecutor(watcherExecutor))))
@@ -446,11 +438,14 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
   //   subagent_manager (global async manager, branch-scoped) -> subagent (legacy
   //   blocking dispatch) -> multiCall/leaf. Both interceptors see the full
   //   ToolExecutionContext (incl. lineageId) that the registry path would drop.
+  const catalog = new SubagentCatalog({ registry: providerModels, tokenStore })
   const subagentDispatchExecutor = createSubagentDispatchExecutor({
+    catalog,
     leafExecutor: multiCallToolExecutor,
     subagentRunner: subagentRunService,
   })
   const chatToolExecutor = createSubagentManagerExecutor({
+    catalog,
     leafExecutor: subagentDispatchExecutor,
     runner: subagentRunService,
     registerWait: (runId, attempt, completion, context, toolCallId) => watchService.registerSubagentRun(

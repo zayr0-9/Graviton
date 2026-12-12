@@ -161,7 +161,7 @@ toolJobManager.onWatchCompletion(event => {
     id: `watch:${event.handle}`,
     kind: 'watch_completed',
     title: event.kind === 'claude_bridge'
-      ? event.state === 'triggered' ? 'Claude review ready' : 'Claude review failed'
+      ? event.state === 'triggered' ? 'Claude result ready' : 'Claude job failed'
       : event.kind === 'subagent'
         ? event.state === 'triggered' ? 'Subagent result ready' : 'Subagent failed'
         : event.state === 'triggered' ? 'Watch triggered' : event.state === 'timed_out' ? 'Watch timed out' : 'Watch failed',

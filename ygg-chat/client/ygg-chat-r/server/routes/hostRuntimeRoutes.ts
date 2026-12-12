@@ -34,6 +34,16 @@ export function registerHostRuntimeRoutes(app: Express): void {
   const revalidated = (res: { setHeader: (name: string, value: string) => unknown }) => res.setHeader('Cache-Control', 'private, no-cache')
   app.get('/api/host/execution-preferences', (_req, res) => { revalidated(res); res.json(readHostExecutionPreferences()) })
   app.patch('/api/host/execution-preferences', (req, res) => {
+    // Preserve the browser's existing tool toggle, but never let it opt into provider routing or writable Claude jobs.
+    const child = req.body?.patch?.subagent
+    if (child && typeof child === 'object') {
+      const current = readHostExecutionPreferences().values.subagent
+      if ((child.allowClaudeAgent === true && !current.allowClaudeAgent) ||
+          (child.selectionMode === 'model_managed' && current.selectionMode !== 'model_managed')) {
+        res.status(403).json({ error: 'Enable delegation permissions in Graviton’s desktop Settings.' })
+        return
+      }
+    }
     // Only the desktop main window can opt into automatic execution of repo hooks.
     if (req.body?.patch && Object.hasOwn(req.body.patch, 'allowClaudeNativeHooks')) {
       res.status(403).json({ error: 'Change Claude Code hook permissions in Graviton’s desktop Settings.' })

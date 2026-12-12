@@ -10,7 +10,7 @@ vi.mock('../../helpers/operationModePromptStorage', () => ({
 }))
 
 const settings = {
-  enabledTools: ['read_file', 'ripgrep'],
+  enabledTools: ['*'],
   orchestratorEnabled: true,
   maxTurns: 42,
   defaultProvider: null as string | null,
@@ -153,8 +153,7 @@ describe('executeSubagentCall request building', () => {
       autoApprove: false,
       rootPath: '/repo',
     })
-    // Settings-enabled tools intersected with available; excludes 'subagent' and always includes multi_call.
-    expect(capturedBody.tools).toEqual(['read_file', 'ripgrep', 'multi_call'])
+    expect(capturedBody.tools).toEqual(['read_file', 'ripgrep', 'bash', 'multi_call', 'mcp_manager'])
     expect(capturedBody.temperature).toBe(0.5)
   })
 
@@ -170,7 +169,7 @@ describe('executeSubagentCall request building', () => {
     expect(body).toMatchObject({ provider: 'openaichatgpt', modelName })
   })
 
-  it('uses requested tools in orchestrator mode, bypassing the enabled flag', async () => {
+  it('never re-enables disabled tools for legacy orchestrator lists', async () => {
     let capturedBody: any = null
     vi.stubGlobal(
       'fetch',
@@ -185,8 +184,7 @@ describe('executeSubagentCall request building', () => {
       baseContext()
     )
 
-    // edit_file is disabled but requested -> bypass; subagent is excluded and multi_call is required.
-    expect(capturedBody.tools).toEqual(['bash', 'edit_file', 'multi_call', 'mcp_manager'])
+    expect(capturedBody.tools).toEqual(['bash', 'multi_call', 'mcp_manager'])
   })
 
   it('returns [] tools when the orchestrator is disabled', async () => {

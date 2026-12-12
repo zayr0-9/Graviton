@@ -157,8 +157,9 @@ export interface HeadlessSubagentStreamRequest {
   temperature?: number
   /** Optional priority service tier for a Codex child run. */
   serviceTier?: 'priority'
-  /** OpenAI ChatGPT reasoning effort for this child run. */
-  reasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh'
+  /** Only Codex consumes granular effort. Other adapters may accept a thinking toggle. */
+  reasoningEffort?: import('./reasoningLevel.js').ReasoningEffort
+  think?: boolean
   operationMode?: 'plan' | 'execute'
   /** Inherited from the parent's toolAutoApprove. When false, only read-only tools run. */
   autoApprove: boolean

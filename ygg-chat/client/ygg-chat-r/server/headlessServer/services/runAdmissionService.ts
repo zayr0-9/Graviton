@@ -71,7 +71,7 @@ export class RunAdmissionService {
         this.launch({ ...request,
           operationModePrompt: request.operationModePrompt ?? modePrompts?.operationModePrompt,
           subagentModePrompt: request.subagentModePrompt ?? modePrompts?.subagentSystemPrompt,
-          subagentDefaults: defaults ? { ...defaults.subagent, enabledTools: defaults.subagent.enabledTools.filter(name => defaults.tools[name] !== false && !name.startsWith('mcp__')) } : undefined,
+          subagentDefaults: defaults?.subagent,
           subagentReasoningEffort: request.subagentReasoningEffort ?? defaults?.subagent.reasoningEffort,
           toolTimeoutMs: request.toolTimeoutMs ?? defaults?.toolTimeouts.toolCallTimeoutMs,
           bashTimeoutMs: request.bashTimeoutMs ?? defaults?.toolTimeouts.bashTimeoutMs,

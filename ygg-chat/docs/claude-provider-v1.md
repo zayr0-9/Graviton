@@ -72,7 +72,7 @@ Claude chats can use Graviton's built-in tools. Claude Code accepts host tools o
 - **Run context.** A call gets the run's conversation, stream, lineage, workspace, extra roots, mode, signal, tool and bash timeouts, subagent defaults, prompt and effort, and context directories. Run-scoped tools work as follows:
   - `switch_mode` changes the run's mode control. Agent goes through the upgrade dialog; Claude reads the outcome in the result, so no extra notice is sent.
   - `context_status` reads Claude's last main-agent call against the window Claude reported, else the request's context length, else 200K.
-  - `subagent` runs a Graviton child agent. Claude Code cannot be a child provider, so set a default subagent provider in Settings; without one the call fails with "Claude Code … unavailable in Graviton subagents".
+  - `subagent` runs a Graviton child agent. Choose a Graviton provider in Settings or use Model managed routing. Claude Code itself is not a Graviton child provider; use the [Claude bridge](claude-bridge-tool.md) for separate native jobs.
 - **Rows.** The call's message is the row of Claude's `tool_use`: the CLI tags every `tools/call` with `_meta["claudecode/toolUseId"]`. Claude reads the model channel of the result (`modelContent`, else the persisted copy). The row stores the persisted copy, the text Graviton's own tool cards read, so cards render as for other providers.
 - **Cancellation.** A call Claude cancels (`notifications/cancelled`) aborts and gets no response. Stop aborts every call.
 - **Warm sessions.** Whether a CLI serves Graviton tools is part of its launch key. Its server is created with the process, and calls go to the run that owns it. While parked, a call is refused.

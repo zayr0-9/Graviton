@@ -1,4 +1,6 @@
-import { normalizeProviderRoute } from './providerRouter.js'
+import { resolveProviderRoute } from './providerRouter.js'
+import { delegationProvider, selectionError, type SubagentCatalog } from './subagentCatalog.js'
+import { PARENT_ONLY_TOOLS } from '../../../../../shared/hostSubagentPreferences.js'
 import { DEFAULT_OPENROUTER_BYOK_MODEL } from '../providers/hyperRouterOpenRouterProvider.js'
 import { DEFAULT_DEEPSEEK_MODEL } from '../providers/hyperRouterDeepSeekProvider.js'
 import { randomUUID } from 'node:crypto'
@@ -127,21 +129,43 @@ async function buildAgentDefinitionParts(
   return { systemPromptParts, tools, disallowedTools, maxTurns: agent.maxTurns }
 }
 
-async function buildSubagentRequest(toolCall: ProviderToolCall, context: ToolExecutionContext): Promise<HeadlessSubagentStreamRequest> {
+function childTools(context: ToolExecutionContext, ...restrictions: (string[] | undefined)[]) {
+  const defaults = context.subagentDefaults
+  if (defaults?.orchestratorEnabled === false) return []
+  const saved = defaults?.enabledTools
+  const lists = [saved?.includes('*') ? undefined : saved, ...restrictions,
+    context.allowedToolNames && [...context.allowedToolNames]].filter((list): list is string[] => list !== undefined)
+  return lists[0]?.filter(name => !PARENT_ONLY_TOOLS.has(name) && lists.every(list => list.includes(name)))
+}
+
+async function buildSubagentRequest(toolCall: ProviderToolCall, context: ToolExecutionContext, catalog?: SubagentCatalog): Promise<HeadlessSubagentStreamRequest> {
   const args = parseArguments(toolCall)
   const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
   if (!prompt) throw new Error('Subagent requires a prompt')
 
   const defaults = context.subagentDefaults
-  const provider = normalizeProviderRoute(defaults?.defaultProvider || context.provider || 'openaichatgpt')
-  const parentProvider = normalizeProviderRoute(context.provider || 'openaichatgpt')
+  const managed = defaults?.selectionMode === 'model_managed'
+  if (!managed && [args.provider, args.model, args.reasoningEffort].some(value => value !== undefined)) {
+    selectionError('user_managed', 'Settings control provider, model and reasoning. Omit these arguments.')
+  }
+  const parent = context.provider || 'openaichatgpt'
+  const parentProvider = resolveProviderRoute(parent)
+  const requestedProvider = managed ? args.provider : defaults?.defaultProvider || undefined
+  const provider = delegationProvider(requestedProvider === undefined ? parent : requestedProvider)
+  if (provider === 'claude') selectionError('use_claude_bridge', 'Claude Code runs separately. Use claude_bridge start, or select a Graviton provider.')
   const providerDefault = provider === 'lmstudio' ? process.env.LMSTUDIO_MODEL || 'local-model'
     : provider === 'zai' ? process.env.ZAI_MODEL || 'glm-5.1'
     : provider === 'deepseek' ? process.env.DEEPSEEK_MODEL || DEFAULT_DEEPSEEK_MODEL
     : provider === 'bedrock' ? process.env.AWS_BEDROCK_MODEL || 'anthropic.claude-3-5-sonnet-20241022-v2:0'
     : provider === 'openrouterbyok' ? DEFAULT_OPENROUTER_BYOK_MODEL
     : DEFAULT_SUBAGENT_MODEL
-  const modelName = defaults?.defaultModel || (parentProvider === provider ? context.modelName : null) || providerDefault
+  const inherited = parentProvider === provider ? context.modelName : undefined
+  let selection
+  if (managed) {
+    if (!catalog) selectionError('catalog_unavailable', 'Model-managed selection requires the host catalog.')
+    selection = await catalog.select(provider, args.model === undefined ? inherited : args.model, args.reasoningEffort, context)
+  }
+  const modelName = selection?.modelName ?? (defaults?.defaultModel || inherited || providerDefault)
 
   // Docs §6: an `agent_type` selects a `<configDir>/agents/<name>.md` definition.
   const agentTypeRaw =
@@ -154,19 +178,17 @@ async function buildSubagentRequest(toolCall: ProviderToolCall, context: ToolExe
   }
   const definition = await buildAgentDefinitionParts(agent, context)
 
-  const useRequestedTools = args.orchestratorMode === true && Array.isArray(args.tools)
-  const requestedTools = useRequestedTools
-    ? [
-        ...new Set(
-          [...args.tools, 'multi_call'].filter(
-            (name: unknown): name is string =>
-              typeof name === 'string' && name.trim() !== 'subagent' && name.trim() !== 'subagent_manager'
-          )
-        ),
-      ]
-    : undefined
-  // The definition's allow-list wins over the model's ad-hoc list (it is the author's contract).
-  const tools = definition.tools ?? requestedTools ?? (defaults ? (defaults.orchestratorEnabled ? defaults.enabledTools : []) : undefined)
+  // Old clients can still narrow the set. They can never enable a disabled tool.
+  const legacy = args.orchestratorMode === true ? args.tools : undefined
+  for (const list of [legacy, args.excludeTools]) {
+    if (list !== undefined && (!Array.isArray(list) || list.length > 200 || list.some(name => typeof name !== 'string' || !name.trim() || name.length > 200))) {
+      selectionError('invalid_tools', 'Expected a list of tool names.')
+    }
+  }
+  const tools = childTools(context, definition.tools?.includes('*') ? undefined : definition.tools,
+    legacy && [...new Set<string>([...legacy, 'multi_call', 'repl'])])
+  const denied = [...definition.disallowedTools, ...resolveToolAliases(args.excludeTools ?? []).names]
+  context.signal?.throwIfAborted()
   const requestedSystemPrompt = typeof args.systemPrompt === 'string' ? args.systemPrompt.trim() : ''
   const inheritedSystemPrompt =
     typeof context.subagentSystemPrompt === 'string' && context.subagentSystemPrompt.trim()
@@ -176,8 +198,8 @@ async function buildSubagentRequest(toolCall: ProviderToolCall, context: ToolExe
 
   return {
     agentType: agent?.name ?? null,
-    disallowedTools: definition.disallowedTools.length > 0 ? definition.disallowedTools : undefined,
-    maxTurns: definition.maxTurns ?? defaults?.maxTurns,
+    disallowedTools: denied.length ? denied : undefined,
+    maxTurns: definition.maxTurns && defaults ? Math.min(definition.maxTurns, defaults.maxTurns) : definition.maxTurns ?? defaults?.maxTurns,
     contextDirectories: context.contextDirectories ?? loader?.settings ?? null,
     conversationId: context.conversationId,
     parentMessageId: context.messageId,
@@ -193,7 +215,8 @@ async function buildSubagentRequest(toolCall: ProviderToolCall, context: ToolExe
     modelName,
     tools,
     temperature: typeof args.temperature === 'number' ? args.temperature : undefined,
-    reasoningEffort: context.subagentReasoningEffort,
+    reasoningEffort: managed ? selection?.reasoningEffort : defaults?.reasoningEffort ?? context.subagentReasoningEffort,
+    think: selection?.think,
     serviceTier: provider === 'openaichatgpt' ? context.serviceTier : undefined,
     operationMode: context.operationMode ?? 'execute',
     autoApprove: context.autoApprove !== false,
@@ -205,7 +228,7 @@ async function buildSubagentRequest(toolCall: ProviderToolCall, context: ToolExe
     bashTimeoutMs: context.bashTimeoutMs,
     autoCompactionEnabled: context.autoCompactionEnabled,
     compactionThresholdPercent: context.compactionThresholdPercent,
-    contextLength: provider === parentProvider ? context.contextLength : undefined,
+    contextLength: selection?.contextLength ?? (modelName === inherited ? context.contextLength : undefined),
   }
 }
 
@@ -213,10 +236,8 @@ async function buildSubagentRequest(toolCall: ProviderToolCall, context: ToolExe
  * Build the request that continues an EXISTING run. Identity (conversation,
  * parent, tool call, lineage, provider, model, system prompt, prompt) comes from
  * the persisted run row so the resume targets the same content ownership; the
- * live execution context supplies rootPath / autoApprove / reasoning / timeout and
- * (via the service's token refresh) auth. Tools are left undefined so the resumed
- * run gets the standard subagent tool set — the original per-run tool list is not
- * persisted.
+ * live context supplies the current permission ceiling. The run service intersects
+ * this with the original launch policy saved on the first transcript row.
  */
 function buildResumeRequest(run: SubagentRunRow, context: ToolExecutionContext): HeadlessSubagentStreamRequest {
   const provider = run.provider || context.provider || 'openaichatgpt'
@@ -230,7 +251,9 @@ function buildResumeRequest(run: SubagentRunRow, context: ToolExecutionContext):
     systemPrompt: run.system_prompt ?? null,
     provider,
     modelName: run.model_name || context.modelName || DEFAULT_SUBAGENT_MODEL,
-    tools: undefined,
+    tools: childTools(context),
+    maxTurns: context.subagentDefaults?.maxTurns,
+    authSessionId: provider === 'openaichatgpt' ? context.authSessions?.codex : undefined,
     reasoningEffort: context.subagentReasoningEffort,
     serviceTier: provider === 'openaichatgpt' ? context.serviceTier : undefined,
     operationMode: context.operationMode ?? 'execute',
@@ -255,12 +278,13 @@ function buildResumeRequest(run: SubagentRunRow, context: ToolExecutionContext):
 export function createSubagentDispatchExecutor(deps: {
   leafExecutor: ToolExecutor
   subagentRunner: ProgrammaticSubagentRunner
+  catalog?: SubagentCatalog
 }): ToolExecutor {
   return async (toolCall, context) => {
     if (toolCall.name !== 'subagent') return deps.leafExecutor(toolCall, context)
 
     const signal = context.signal ?? new AbortController().signal
-    const request = await buildSubagentRequest(toolCall, context)
+    const request = await buildSubagentRequest(toolCall, context, deps.catalog)
     return deps.subagentRunner.runForTool(request, signal)
   }
 }
@@ -334,9 +358,10 @@ async function managerSpawn(
   runner: SubagentManagerRunner,
   toolCall: ProviderToolCall,
   context: ToolExecutionContext,
-  args: Record<string, any>
+  args: Record<string, any>,
+  catalog?: SubagentCatalog
 ): Promise<Record<string, any>> {
-  const request = await buildSubagentRequest(toolCall, context)
+  const request = await buildSubagentRequest(toolCall, context, catalog)
   if (args.blocking === true) {
     const signal = context.signal ?? new AbortController().signal
     const outcome = await runner.spawnBlocking(request, signal)
@@ -553,6 +578,7 @@ async function managerResume(
 export function createSubagentManagerExecutor(deps: {
   leafExecutor: ToolExecutor
   runner: SubagentManagerRunner
+  catalog?: SubagentCatalog
   /** Trusted main-chat watcher registration; omitted for legacy blocking callers. */
   registerWait?: RegisterSubagentWait
 }): ToolExecutor {
@@ -562,8 +588,12 @@ export function createSubagentManagerExecutor(deps: {
     const args = parseArguments(toolCall)
     const action = typeof args.action === 'string' ? args.action.trim() : ''
     switch (action) {
+      case 'providers':
+      case 'search_models':
+        if (!deps.catalog) selectionError('catalog_unavailable', 'Provider discovery is unavailable.')
+        return deps.catalog.discover(args, context)
       case 'spawn':
-        return managerSpawn(deps.runner, toolCall, context, args)
+        return managerSpawn(deps.runner, toolCall, context, args, deps.catalog)
       case 'list':
         return managerList(deps.runner, context, args)
       case 'status':
@@ -578,7 +608,7 @@ export function createSubagentManagerExecutor(deps: {
         return managerResume(deps.runner, context, args)
       default:
         throw new Error(
-          `subagent_manager: unknown action "${action || '(missing)'}". Use spawn | list | status | wait | send | cancel | resume.`
+          `subagent_manager: unknown action "${action || '(missing)'}". Use providers | search_models | spawn | list | status | wait | send | cancel | resume.`
         )
     }
   }

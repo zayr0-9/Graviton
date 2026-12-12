@@ -30,13 +30,15 @@ Do not delegate tasks that require user judgment, access to secrets, or destruct
 
 ## Actions
 
+- `providers`: check `selectionMode` and available provider IDs and routes without loading model lists.
+- `search_models`: supply a nonblank `query`, optionally scoped by `provider`. Example: `{"action":"search_models","provider":"openrouterbyok","query":"qwen","limit":5}`. Refine the query first; use `nextOffset` as `offset` only if needed. A catalog match is not proof of account entitlement.
 - `spawn`: start a subagent. With `blocking: false` or omitted, returns immediately with a handle. With `blocking: true`, waits and returns the result inline.
 - `list`: list runs owned by this branch, optionally filtered by status.
 - `status`: get a non-blocking snapshot for one handle.
 - `wait`: in main chat, register a nonblocking completion watch and return immediately with `autoResume` and a watcher handle. The result is inserted into this branch at a safe boundary, referencing the original spawn tool call; a visible notification also appears. Call once, then do other work or end the turn—do not poll. With `autoResume:false`, inspect `status` manually. Legacy non-chat callers keep blocking lifecycle-backed waits. Cancelled children and server shutdown do not auto-continue chat.
 - `send`: queue new instructions for a running detached subagent: `{action:"send", handle:"123456", message:"Focus on the server only", requestId:"steer-1"}`. Returns immediately with acceptance, not delivery. Instructions are delivered FIFO at the next safe boundary, after the current provider turn and tool batch finish. Reuse the same requestId and identical message for retries; if omitted, an id is generated and returned. Inspect `status` and its `messageQueue` for delivered/failed state, without busy polling. Terminal, aborting, preparing, and blocking runs reject sends; no successor is spawned.
 - `cancel`: explicitly abort a running detached subagent. This does not undo completed tool side effects.
-- `resume`: restart a failed or aborted run using its saved transcript. Optionally pass `prompt` with new instructions; it is appended as a user message before the next inference, not substituted for the original task.
+- `resume`: restart a failed or aborted run using its saved transcript. Optionally pass `prompt` with new instructions; it is appended as a user message before the next inference, not substituted for the original task. Resume keeps the original provider and model, remaining turns and at most the original tool permissions. Older runs without a saved policy resume without tools. Start a new authorized task if a different route or tools are needed, checking prior side effects first.
 
 Use detached spawning for interactive supervision. While a blocking spawn is pending, the parent cannot normally issue another steering call. Main-chat `wait` does not block steering. Sending instructions does not alter the child's tool policy. Queued input is memory-only until delivery and does not survive a server restart; pending input fails on cancellation, errors, or exhausted turn budgets.
 
@@ -56,9 +58,9 @@ Give every subagent a precise, self-contained prompt containing:
 
 Prefer non-overlapping workstreams. Avoid assigning multiple mutating subagents to the same files. Reserve integration-sensitive choices and final synthesis for the parent agent.
 
-When `orchestratorMode` is `true`, explicitly list every tool the child needs. Include `multi_call` when the child should batch operations, along with all underlying tools it may invoke through `multi_call`, such as `read_file`, `glob`, and `ripgrep`. When `orchestratorMode` is false or omitted, the configured default child tool set is used.
+Children get eligible tools by default. `excludeTools` can only narrow access. Use `"excludeTools":["*"]` for a prompt-only task and include all required context in the prompt, since this also removes `repl`. Respect the parent approval policy and explicitly state scope. For read-only work exclude commands and other mutating tools, or use an appropriate restricted agent definition.
 
-Sub-agents always inherit the parent approval policy. For read-only delegation, restrict the child to read-only tools via `orchestratorMode` and `tools`, and say so in the prompt.
+Use `providers` for connected providers and selection mode. In `user_managed`, omit provider/model/reasoningEffort on spawn. In `model_managed`, use `search_models` with a short name query and optional provider, then pass an exact model ID and supported reasoningEffort only. Use `claude_bridge` separately for Claude Code with `effort` instead of `reasoningEffort`; default to review, use agent only with permission. Claude has native agents but no shared Graviton REPL.
 
 ## Asynchronous Coordination
 
@@ -79,7 +81,7 @@ Independent spawn calls may be batched with `multi_call` in parallel when their 
 Example calls:
 
 ```json
-{"action":"spawn","prompt":"Inspect the authentication data flow in the listed files. Read only. Return paths, symbols, verified findings, assumptions, and test gaps.","orchestratorMode":true,"tools":["multi_call","read_file","glob","ripgrep"]}
+{"action":"spawn","prompt":"Inspect the authentication data flow in the listed files. Read only. Return paths, symbols, verified findings, assumptions, and test gaps.","excludeTools":["bash","powershell","edit_file","multi_edit","create_file","delete_file","custom_tool_manager","mcp_manager","skill_manager","todo_list","plan_md","theme_manager","html_renderer","watcher"]}
 ```
 
 ```json

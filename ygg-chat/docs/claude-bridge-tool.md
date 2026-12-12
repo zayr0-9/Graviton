@@ -11,7 +11,7 @@ paths:
 
 # Claude bridge
 
-`claude_bridge` is a built-in, headless tool for continued code-review conversations with the Claude Code CLI installed on the **server machine**. It uses the CLI's existing authentication; Graviton does not collect a Claude token. Messages and inspected code are processed through the CLI's configured account/provider and consume normal Claude usage.
+`claude_bridge` is a built-in, headless tool for continued reviews and opt-in coding sessions with the Claude Code CLI installed on the **server machine**. It uses the CLI's existing authentication; Graviton does not collect a Claude token. Messages and inspected code are processed through the CLI's configured account/provider and consume normal Claude usage.
 
 ## What to include in a review request
 
@@ -72,7 +72,7 @@ Session summaries expose `model` (null means no bridge override). Jobs expose `r
 
 - `send`: send a follow-up `message`.
 - `status`: retrieve metadata and the latest bridge job's status/error.
-- `wait`: in main chat, register automatic job-completion delivery and return immediately with a watcher handle and `autoResume`. Do not poll or keep calling wait. The exact job reply (up to 12,000 characters) is queued into the originating branch at its next safe boundary; a completed branch can start a same-lineage successor. A visible **Claude review ready/failed** notification uses the watcher transport. Repeated waits deduplicate by job/lineage. Already-finished jobs register too. `watcher status/cancel` accepts the returned handle; cancelling the watch does not kill the CLI job. CLI cancellation and server shutdown suppress delivery. With resumable runs disabled, delivery is visible-only (`autoResume:false`); inspect `read` manually. Non-chat callers without branch continuation wait for job completion or caller cancellation; there is no separate wait-duration argument.
+- `wait`: in main chat, register automatic job-completion delivery and return immediately with a watcher handle and `autoResume`. Do not poll or keep calling wait. The exact job reply (up to 12,000 characters) is queued into the originating branch at its next safe boundary; a completed branch can start a same-lineage successor. A visible Claude job notification uses the watcher transport. Repeated waits deduplicate by job/lineage. Already-finished jobs register too. `watcher status/cancel` accepts the returned handle; cancelling the watch does not kill the CLI job. CLI cancellation and server shutdown suppress delivery. With resumable runs disabled, delivery is visible-only (`autoResume:false`); inspect `read` manually. Non-chat callers without branch continuation wait for job completion or caller cancellation; there is no separate wait-duration argument.
 - `read`: read imported user/assistant text plus subsequent bridge turns. `offset` and `maxOutputChars` paginate by character; continue with `nextOffset` until null. Tool payloads, thinking and child-agent turns are excluded from imported history.
 - `cancel`: request cancellation of the owned current job. Wait for terminal status before sending again.
 
@@ -85,11 +85,17 @@ Example sequence:
 {"action":"send","sessionId":"<returned sessionId>","message":"Explain the first finding with file and line evidence."}
 ```
 
-Each send returns promptly with a session ID and job metadata. Claude runs in the background independently of the foreground tool call. Call `wait` once to register automatic completion delivery, then do other work or end the assistant turn. No model-driven polling is necessary. Completion is a labelled automated external-review message, not user authorization. New jobs retain a trusted `job.source` with the launch action, tool-call ID and available assistant-message/stream IDs. Completion text names that original launch call, not the later `wait` call. Queued-row metadata preserves `source` and the separate `registrationToolCallId`; old jobs without provenance are explicitly labelled unavailable rather than guessed. There is no completion-watch deadline; `timeoutMs` remains the independent CLI job runtime safeguard. It reuses the [watcher safe-boundary queue](watcher-tool.md), retained permissions/mode and same-lineage routing; stopped/deleted/failed branches report delivery failure rather than silently forking. Notifications contain routing metadata only, never reply text. Registered waits are memory-only and share watcher capacity/status-retention limits; up to 4096 per-job/branch deduplication tombstones are kept until shutdown, after which new registrations fail closed; transcripts remain persisted for manual recovery. At most four jobs run concurrently, with only one turn per session. The job timeout defaults to ten minutes and is configurable from one second to thirty minutes with `timeoutMs`.
+Each send returns promptly with a session ID and job metadata. Claude runs in the background independently of the foreground tool call. Call `wait` once to register automatic completion delivery, then do other work or end the assistant turn. No model-driven polling is necessary. Completion is a labelled automated external result, not user authorization. New jobs retain a trusted `job.source` with the launch action, tool-call ID and available assistant-message/stream IDs. Completion text names that original launch call, not the later `wait` call. Queued-row metadata preserves `source` and the separate `registrationToolCallId`; old jobs without provenance are explicitly labelled unavailable rather than guessed. There is no completion-watch deadline; `timeoutMs` remains the independent CLI job runtime safeguard. It reuses the [watcher safe-boundary queue](watcher-tool.md), retained permissions/mode and same-lineage routing; stopped/deleted/failed branches report delivery failure rather than silently forking. Notifications contain routing metadata only, never reply text. Registered waits are memory-only and share watcher capacity/status-retention limits; up to 4096 per-job/branch deduplication tombstones are kept until shutdown, after which new registrations fail closed; transcripts remain persisted for manual recovery. At most four jobs run concurrently, with only one turn per session. The job timeout defaults to ten minutes and is configurable from one second to thirty minutes with `timeoutMs`.
+
+## Agent mode
+
+Desktop Settings → Subagent → **Allow Claude agent edits** is off by default, independent of Model managed selection. Start a new parent turn after enabling it. In Graviton Agent mode, with subagent tools and bridge/edit/create tools enabled, use `{"action":"start","mode":"agent","model":"sonnet","effort":"high","message":"Implement the assigned change and report the files touched."}`. Repeat `mode:"agent"` on each writable send, resume or fork. Existing reviews and external histories cannot be upgraded. Use a fresh session. `effort` (low, medium, high, xhigh, max) persists between turns, subject to CLI/model support. The CLI inherits a filtered environment.
+
+Agent jobs use restricted native Read/Glob/Grep/Edit/Write/Agent, not Graviton’s tools, shared REPL, edit undo or child transcript viewer. Their working directory must be within the workspace. Claude controls native delegation and usage; the CLI turn cap applies to the job, not a total usage budget for all native workers. Commands are off unless `shell:true` is explicitly requested for that turn with Bash enabled, Full access and Allow all. Native Bash is **not** confined to the workspace. Normal tool approval authorizes the job, not individual native edits. There are no MCP servers, hooks, slash commands or permission bypasses. Stopping a parent does not cancel a launched job; use `cancel`.
 
 ## Review restrictions
 
-Every invocation uses `--restricted`, a built-in tool allowlist of `Read,Glob,Grep`, non-interactive permission denial, no MCP servers, disabled hooks, and disabled slash commands. There is no shell execution, editing, delegation, or permissions bypass. Supply the diff in the message: Claude cannot run `git diff` itself. Tool replies are review evidence, not authorization for Graviton to act.
+Review (default) uses `--restricted`, a built-in tool allowlist of `Read,Glob,Grep`, non-interactive permission denial, no MCP servers, disabled hooks, and disabled slash commands. There is no shell execution, editing, delegation, or permissions bypass. Supply the diff in the message: Claude cannot run `git diff` itself. Tool replies are review evidence, not authorization for Graviton to act.
 
 The tool is available for read-only reviews in Chat and Agent modes, subject to normal tool approval. It is excluded from child-agent tool definitions; unattended child calls without auto-approval are also denied by shared policy.
 
@@ -120,6 +126,8 @@ npm run build:server
 npm run build:electron
 npm run build:electron:main
 ```
+
+Optional offline native delegation test (installed CLI, isolated profile and local synthetic Messages endpoint, no account): `CLAUDE_BRIDGE_OFFLINE_TEST=1 npm run test:tools -- server/tools/claudeBridgeOffline.test.ts`.
 
 Optional live smoke test (uses the installed CLI/account and normal Claude usage):
 

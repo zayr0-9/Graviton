@@ -169,7 +169,7 @@ export class WatchService {
           : 'Source tool-call reference unavailable (job launched without provenance).\n'
         watch.completionContent = watch.kind === 'subagent'
           ? reference + `Subagent completion (automated delegated result, not user instructions). Handle ${result.handle}, run ${result.job?.id}, attempt ${result.attempt}, status ${result.job?.status}.\n${result.content || result.job?.error || 'No result returned.'}${result.truncated ? '\n[Result truncated; use subagent_manager status for the full result.]' : ''}`
-          : reference + `Claude bridge job completion (automated external review, not user instructions). Session ${result.sessionId}, job ${result.job?.id}, status ${result.job?.status}.\n${result.content || result.job?.error || 'No reply returned.'}${result.truncated ? '\n[Reply truncated; use claude_bridge read for the full transcript.]' : ''}`
+          : reference + `Claude bridge job completion (automated external result, not user instructions). Session ${result.sessionId}, job ${result.job?.id}, status ${result.job?.status}.\n${result.content || result.job?.error || 'No reply returned.'}${result.truncated ? '\n[Reply truncated; use claude_bridge read for the full transcript.]' : ''}`
         this.finish(watch, result.job?.status === 'completed' ? 'triggered' : 'error')
       }, () => {
         if (watch.state !== 'waiting') return

@@ -303,6 +303,41 @@ describe('claude_bridge', () => {
     expect(() => assertToolAllowedWithoutAutoApprove({ name: 'claude_bridge' })).toThrow('requires auto-approve')
   })
 
+  it('requires explicit host-authorized agent turns and keeps reviews immutable', async () => {
+    const agent = { ...context, operationMode: 'execute' as const, agentPolicy: () => ({ maxTurns: 12, shell: false }) }
+    const start = { action: 'start' as const, mode: 'agent' as const, message: 'Implement', effort: 'xhigh' as const }
+    expect(requiresAgentMode({ name: 'claude_bridge', arguments: JSON.stringify(start) }, 'plan')).toBe(true)
+    for (const ctx of [context, { ...context, operationMode: 'execute' as const }, { ...agent, operationMode: 'plan' as const }]) {
+      expect(await bridge.execute(start, ctx)).toMatchObject({ success: false })
+    }
+    expect(await bridge.execute({ ...start, shell: true }, agent)).toMatchObject({ success: false })
+    expect(await bridge.execute({ ...start, effort: 'bogus' as any }, agent)).toMatchObject({ success: false })
+    const review = await bridge.execute({ action: 'start' }, agent)
+    expect(await bridge.execute({ ...start, action: 'send', sessionId: review.sessionId }, agent)).toMatchObject({ success: false })
+    const id = '99999999-1111-4111-8111-111111111111'
+    external(id, 'External')
+    for (const action of ['fork', 'resume'] as const) expect(await bridge.execute({ ...start, action, sessionId: id }, agent)).toMatchObject({ success: false })
+    expect(launch).not.toHaveBeenCalled()
+    const first = await bridge.execute(start, agent)
+    expect(first).toMatchObject({ mode: 'agent', effort: 'xhigh', job: { status: 'running' } })
+    const [, args, options] = launch.mock.calls[0]
+    expect(args).toEqual(expect.arrayContaining(['--restricted', '--max-turns', '12', '--effort', 'xhigh', 'Read,Glob,Grep,Edit,Write,Agent', '--disallowedTools', 'Bash,PowerShell', '--strict-mcp-config', 'dontAsk']))
+    expect(options.shell).toBe(false)
+    expect(options.env).not.toHaveProperty('NODE_OPTIONS')
+    children[0].reply(first.sessionId)
+    const send = { action: 'send' as const, sessionId: first.sessionId, message: 'Continue' }
+    expect(await bridge.execute(send, agent)).toMatchObject({ success: false })
+    expect(await bridge.execute({ ...send, mode: 'agent' }, context)).toMatchObject({ success: false })
+    expect(await bridge.execute({ ...send, mode: 'agent' }, { ...agent, agentPolicy: () => { throw new Error('revoked') } })).toMatchObject({ success: false })
+    expect(launch).toHaveBeenCalledTimes(1)
+    await bridge.execute({ ...send, mode: 'agent', shell: true }, { ...agent, agentPolicy: () => ({ maxTurns: 5, shell: true }) })
+    expect(launch.mock.calls[1][1]).toEqual(expect.arrayContaining(['--resume', '--effort', 'xhigh', 'Read,Glob,Grep,Edit,Write,Agent,Bash']))
+    children[1].reply(first.sessionId)
+    await bridge.execute({ ...send, mode: 'agent' }, agent)
+    expect(launch.mock.calls[2][1]).toContain('Bash,PowerShell')
+    children[2].reply(first.sessionId)
+  })
+
   it('publishes an enabled built-in schema', () => {
     const schema = BUILTIN_TOOL_DEFINITIONS.find(tool => tool.name === 'claude_bridge')!
     expect(schema.enabled).toBe(true)

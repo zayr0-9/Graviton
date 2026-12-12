@@ -1,3 +1,4 @@
+import { PARENT_ONLY_TOOLS } from '../../../../../shared/hostSubagentPreferences'
 import type { QueryClient } from '@tanstack/react-query'
 import type { RootState } from '../../store/store'
 import type { Model, OperationMode } from './chatTypes'
@@ -62,8 +63,7 @@ const resolveModelFromCache = (
 }
 
 /**
- * Resolve the provider + model a subagent should use. An unresolved provider falls
- * back to the default ChatGPT provider.
+ * Resolve the legacy direct client's defaults. Never route an explicit unknown provider to ChatGPT.
  */
 const resolveSubagentDefaults = (
   callerProviderName?: string | null,
@@ -83,6 +83,7 @@ const resolveSubagentDefaults = (
     ? rawModel
     : normalizeSubagentModelName(rawModel, providerNameForResolution) || rawModel
 
+  if (!resolvedProvider && providerNameForResolution) throw new Error('Unsupported Graviton child provider. Use claude_bridge for Claude Code.')
   if (!resolvedProvider) return { provider: 'openaichatgpt', model }
 
   return { provider: resolvedProvider, model }
@@ -103,17 +104,11 @@ const getSubagentToolNames = (orchestratorMode: boolean, requestedTools: unknown
   if (!isOrchestratorEnabled()) return []
 
   const allTools = getAllTools()
-  const excluded = new Set(['subagent'])
-  const required = new Set(['multi_call'])
-  const useRequested = orchestratorMode && Array.isArray(requestedTools) && requestedTools.length > 0
-  const allowed = new Set([
-    ...(useRequested ? (requestedTools as string[]) : getSubagentEnabledTools()).filter(name => !excluded.has(name)),
-    ...required,
-  ])
-  const bypassEnabledCheck = useRequested
-
+  const saved = new Set(getSubagentEnabledTools())
+  const legacy = orchestratorMode && Array.isArray(requestedTools) ? new Set([...requestedTools, 'multi_call', 'repl']) : null
   return allTools
-    .filter(tool => !tool.isMcp && !tool.name.startsWith('mcp__') && (bypassEnabledCheck ? true : tool.enabled) && allowed.has(tool.name) && !excluded.has(tool.name))
+    .filter(tool => tool.enabled && !tool.isMcp && !tool.isCustom && !tool.name.startsWith('mcp__') && !PARENT_ONLY_TOOLS.has(tool.name)
+      && (saved.has('*') || saved.has(tool.name)) && (!legacy || legacy.has(tool.name)))
     .map(tool => tool.name)
 }
 
@@ -213,6 +208,7 @@ export const executeSubagentCall = async (toolCall: any, context: SubagentClient
     provider,
     modelName: model,
     tools: getSubagentToolNames(orchestratorMode, requestedTools),
+    excludeTools: args.excludeTools,
     maxTurns: getSubagentMaxTurns(),
     reasoningEffort: getSubagentReasoningEffort(),
     serviceTier: provider === 'openaichatgpt' ? context.serviceTier : undefined,

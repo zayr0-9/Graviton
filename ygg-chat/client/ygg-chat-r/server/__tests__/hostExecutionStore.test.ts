@@ -80,3 +80,16 @@ it('blocks native hooks by default, only accepts booleans, and persists opt-in a
   saveHostExecutionPreferences({ ...request, expectedRevisions: enabled.revisions, patch: { allowClaudeNativeHooks: false } })
   expect(readHostExecutionPreferences().values.allowClaudeNativeHooks).toBe(false)
 })
+
+it('migrates default child tools without opting into spending or Claude edits, preserving manual selections', () => {
+  const legacy = { defaultModel: 'saved', selectionMode: 'model_managed', allowClaudeAgent: true,
+    enabledTools: ['read_file', 'read_files', 'glob', 'ripgrep', 'browse_web', 'brave_search', 'edit_file', 'multi_edit', 'multi_call', 'create_file', 'delete_file', 'bash'] }
+  const imported = importHostExecutionPreferences({ ygg_subagent_tool_settings: JSON.stringify(legacy) })
+  expect(imported.values.subagent).toMatchObject({ selectionMode: 'user_managed', allowClaudeAgent: false, defaultModel: 'saved', enabledTools: ['*'] })
+  const request = { ...imported, expectedRevision: imported.revision, patch: { subagent: { ...imported.values.subagent,
+    selectionMode: 'model_managed' as const, allowClaudeAgent: true, enabledTools: ['glob'] } } }
+  const next = saveHostExecutionPreferences(request)
+  expect(next.values.subagent).toMatchObject({ defaultModel: 'saved', enabledTools: ['glob'], selectionMode: 'model_managed', allowClaudeAgent: true })
+  expect(() => saveHostExecutionPreferences(request)).toThrow('changed')
+  expect(() => saveHostExecutionPreferences({ ...request, expectedRevision: next.revision, patch: { subagent: { allowClaudeAgent: 'true' } as any } })).toThrow('Invalid')
+})

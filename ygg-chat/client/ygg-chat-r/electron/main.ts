@@ -1372,6 +1372,14 @@ function promptHandle(channel: string, handler: (...args: any[]) => any): void {
 }
 promptHandle('execution-preferences:read', () => readHostExecutionPreferences())
 promptHandle('execution-preferences:save', (event, request) => {
+  const child = request?.patch?.subagent
+  if (child && event.sender !== mainWindow?.webContents) {
+    const current = readHostExecutionPreferences().values.subagent
+    if ((child.allowClaudeAgent === true && !current.allowClaudeAgent) ||
+        (child.selectionMode === 'model_managed' && current.selectionMode !== 'model_managed')) {
+      throw new Error('Enable delegation permissions in the main Graviton window.')
+    }
+  }
   if (request?.patch && Object.hasOwn(request.patch, 'allowClaudeNativeHooks') && event.sender !== mainWindow?.webContents) {
     throw new Error('Change Claude Code hook permissions in the main Graviton window.')
   }

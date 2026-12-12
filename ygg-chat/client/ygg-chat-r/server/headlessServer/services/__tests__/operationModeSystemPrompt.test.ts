@@ -80,7 +80,13 @@ describe('shared REPL collaboration guidance', () => {
       expect(prompt).toContain("contextVariable: 'taskContext'")
       expect(prompt).toContain("outputVariable: 'reviewFindings'")
       expect(prompt).toContain('Reuse the general context for later delegates')
-      expect(prompt).toContain('include `repl` along with the other tools')
+      expect(prompt).toContain('do not exclude `repl` when sharing context')
+      expect(prompt).toContain('`excludeTools`')
+      expect(prompt).toContain('`search_models`')
+      for (const term of ['user_managed', 'model_managed', 'reasoningEfforts', 'claude_bridge']) {
+        expect(prompt).toContain(term)
+      }
+      expect(prompt).not.toContain('orchestratorMode')
       expect(prompt).toContain('direct HTTP subagents have private workspaces')
       expect(prompt).toContain('include the relevant context in its prompt instead')
       expect(prompt).toContain('expired after 30 minutes idle')
@@ -96,6 +102,9 @@ describe('shared REPL collaboration guidance', () => {
   it('guides delegates to consume shared context and return reusable findings safely', () => {
     const prompt = getDefaultSubagentModePrompt().prompt
 
+    expect(prompt).toContain('Never bypass `excludeTools`')
+    expect(prompt).toContain('spawn children, launch `claude_bridge`')
+    expect(prompt).toContain('do not expand permissions or reset the turn budget')
     expect(prompt).toContain('read the caller-named general task context plus your focused assignment')
     expect(prompt).toContain('do not work from the assignment alone')
     expect(prompt).toContain('Direct HTTP agents have private workspaces')

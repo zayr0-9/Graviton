@@ -76,7 +76,7 @@ export function importHostExecutionPreferences(raw: Record<string, string | null
       if (field === 'subagent') {
         const known: Record<string, unknown> = {}
         for (const [key, candidate] of Object.entries(parsed)) {
-          if (!Object.hasOwn(DEFAULT_HOST_SUBAGENT_PREFERENCES, key)) continue
+          if (key === 'allowClaudeAgent' || key === 'selectionMode' || !Object.hasOwn(DEFAULT_HOST_SUBAGENT_PREFERENCES, key)) continue
           try { validateHostSubagentPreferences({ [key]: candidate }); known[key] = candidate } catch { /* Original legacy value remains available for recovery. */ }
         }
         value = known
