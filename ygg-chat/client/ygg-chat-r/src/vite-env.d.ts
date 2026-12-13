@@ -16,6 +16,8 @@ interface ImportMeta {
 
 // Electron API types (available when running in Electron)
 interface ElectronAPI {
+  requestVoiceMicrophone?: () => Promise<'granted' | 'denied' | 'restricted' | 'unknown' | 'unsupported'>
+  onVoiceSuspend?: (stop: () => void) => () => void
   providerModels?: { openFile: () => Promise<void> }
   executionPreferences: {
     read: () => Promise<import('../../../shared/hostExecutionPreferences').HostExecutionSnapshot>

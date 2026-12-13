@@ -85,6 +85,15 @@ test('packaging hook is repeatable and preserves ZIP and native rebuilding', asy
   assert.match(manifest.scripts['build:mac'], /&& electron-builder --mac zip$/)
 })
 
+test('macOS permits microphone access in both Graviton and its Electron helpers', () => {
+  const { mac } = JSON.parse(fs.readFileSync(path.join(appDir, 'electron-builder.json'), 'utf8'))
+  assert.ok(mac.extendInfo.NSMicrophoneUsageDescription)
+  for (const file of [mac.entitlements, mac.entitlementsInherit]) {
+    const plist = fs.readFileSync(path.join(appDir, file), 'utf8')
+    assert.match(plist, /<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\s*\/>/)
+  }
+})
+
 test('task pool limits concurrency and completes every successful task', async () => {
   let active = 0
   let peak = 0

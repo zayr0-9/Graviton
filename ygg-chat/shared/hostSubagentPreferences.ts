@@ -18,7 +18,7 @@ export interface HostSubagentPreferences {
   selectionMode: 'user_managed' | 'model_managed'
   allowClaudeAgent: boolean
   exclusions: SubagentExclusion[]
-  /** '*' follows enabled host tools. A legacy explicit list can only narrow this set. */
+  /** User-managed tool selection. Kept when switching modes; '*' follows enabled host tools. */
   enabledTools: string[]
   orchestratorEnabled: boolean
   defaultProvider: string | null
@@ -26,6 +26,15 @@ export interface HostSubagentPreferences {
   maxTurns: number
   reasoningEffort: 'low' | 'medium' | 'high' | 'xhigh'
 }
+
+// undefined inherits eligible tools; [] denies all. Never overwrite the user's list on a mode switch.
+export function subagentToolAllowlist(settings?: HostSubagentPreferences): string[] | undefined {
+  if (!settings) return undefined
+  if (!settings.orchestratorEnabled) return []
+  if (settings.selectionMode === 'model_managed' || settings.enabledTools.includes('*')) return undefined
+  return settings.enabledTools
+}
+
 export const DEFAULT_HOST_SUBAGENT_PREFERENCES: HostSubagentPreferences = {
   selectionMode: 'user_managed', allowClaudeAgent: false, exclusions: [], enabledTools: ['*'],
   orchestratorEnabled: true, defaultProvider: null, defaultModel: null, maxTurns: 120, reasoningEffort: 'medium',

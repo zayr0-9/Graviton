@@ -66,6 +66,21 @@ describe('host delegation discovery', () => {
     expect(spawnDetached.mock.calls[0][0]).toMatchObject({ provider: 'openrouterbyok', modelName: 'lab/model-0' })
   })
 
+  it('inherits eligible parent tools on both model-managed launch paths despite saved manual lists', async () => {
+    const { call, runForTool, spawnDetached } = setup()
+    const eligible = ['read_file', 'edit_file', 'repl', 'multi_call']
+    const ctx = { ...parent, allowedToolNames: new Set([...eligible, 'subagent', 'claude_bridge']),
+      subagentDefaults: { ...parent.subagentDefaults!, enabledTools: ['read_file', 'bash'] } }
+    await call({ prompt: 'implement' }, ctx)
+    expect(runForTool).toHaveBeenCalledWith(expect.objectContaining({ tools: eligible }), expect.anything())
+    await call({ action: 'spawn', prompt: 'inspect', excludeTools: ['edit_file'] }, {
+      ...ctx, subagentDefaults: { ...ctx.subagentDefaults, enabledTools: [] },
+    })
+    expect(spawnDetached).toHaveBeenCalledWith(expect.objectContaining({ tools: eligible, disallowedTools: ['edit_file'] }))
+    await call({ prompt: 'no tools' }, { ...ctx, subagentDefaults: { ...ctx.subagentDefaults, orchestratorEnabled: false } })
+    expect(runForTool).toHaveBeenLastCalledWith(expect.objectContaining({ tools: [] }), expect.anything())
+  })
+
   it('omits excluded providers before probing, filters pairs before paging and rejects blocked defaults', async () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'test')
     const { call, claudeReady, runForTool, spawnDetached } = setup()

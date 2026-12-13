@@ -1,3 +1,8 @@
+import { VoiceRepo } from './persistence/voiceRepo.js'
+import { SubagentRunRepo } from './persistence/subagentRunRepo.js'
+import { VoiceSessions } from './services/voiceSession.js'
+import { reportTool, voiceCheckKind } from './services/voiceContext.js'
+import { registerVoiceRoutes } from './routes/voiceRoutes.js'
 import { registerHostAppBridgeRoutes } from '../routes/hostAppBridgeRoutes.js'
 import { join } from 'node:path'
 import { getServerTempDir } from '../serverHost.js'
@@ -40,7 +45,7 @@ import { runHookRequest } from '../hooks/hookRunner.js'
 import { ChatOrchestrator } from './services/chatOrchestrator.js'
 import { DecisionBroker } from './services/decisionBroker.js'
 import { RunSessionRegistry } from './services/runSessionRegistry.js'
-import { PARENT_ONLY_TOOLS } from '../../../../shared/hostSubagentPreferences.js'
+import { PARENT_ONLY_TOOLS, subagentToolAllowlist } from '../../../../shared/hostSubagentPreferences.js'
 import { SubagentCatalog } from './services/subagentCatalog.js'
 import { enabledGravitonTools } from './services/claudeGravitonTools.js'
 import { SubagentRunService } from './services/subagentRunService.js'
@@ -157,14 +162,14 @@ const resolveDefaultInferenceTools = (): InferenceToolDefinition[] => {
 }
 
 // Resolve against the current host as well as the parent's launch snapshot. An explicit [] stays empty.
-const resolveInferenceToolsByName = (
+export const resolveInferenceToolsByName = (
   names: string[] | undefined
 ): { tools: InferenceToolDefinition[]; resolvedNames: string[]; unknownNames: string[] } => {
   const { values, repairNeeded } = readHostExecutionPreferences()
-  const saved = values.subagent.enabledTools
-  const available = repairNeeded || !values.subagent.orchestratorEnabled ? []
+  const allowlist = subagentToolAllowlist(values.subagent)
+  const available = repairNeeded ? []
     : enabledGravitonTools(getBuiltInInferenceTools(), values.tools).filter(tool =>
-      !PARENT_ONLY_TOOLS.has(tool.name) && (saved.includes('*') || saved.includes(tool.name)))
+      !PARENT_ONLY_TOOLS.has(tool.name) && (!allowlist || allowlist.includes(tool.name)))
   const wanted = new Set(names ?? available.map(tool => tool.name))
   const tools = available.filter(tool => wanted.has(tool.name))
   const resolvedNames = tools.map(tool => tool.name)
@@ -312,6 +317,8 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
   // gateway.resumableRuns opt-out was removed with the cloud gateway flags.
   const resumableRuns = true
   const providerRouter = new ProviderRouter({ tokenStore })
+  const voice = new VoiceSessions(new VoiceRepo(deps))
+  reaperStops.add(() => voice.close())
 
   // One shared pause/resume registry across the chat orchestrator (which pauses the
   // loop) and the POST /api/resume route (which resolves the paused decision).
@@ -363,6 +370,7 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
   registerCrudRoutes(app, deps)
   const providerModels = deps.providerModels ?? createProviderModelRegistry()
   registerProviderAuthRoutes(app, { tokenStore, providerModels })
+  registerVoiceRoutes(app, voice, providerRouter, providerModels)
   registerLegacyMobileRedirect(app)
   registerHostRuntimeRoutes(app)
   registerProviderModelRoutes(app, providerModels)
@@ -410,6 +418,7 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
   const multiCallToolExecutor = createMultiCallDispatchExecutor(createReplDispatchExecutor(createContextStatusExecutor(
     createOperationModeSwitchExecutor(watcherExecutor))))
   const subagentRunService = new SubagentRunService({
+    runRepo: new SubagentRunRepo({ statements: deps.statements, onTerminal: row => voice.child(row) }),
     exclusions: readSubagentExclusions,
     statements: deps.statements,
     tokenStore,
@@ -449,6 +458,7 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
     catalog,
     leafExecutor: subagentDispatchExecutor,
     runner: subagentRunService,
+    autoWatch: context => Boolean(voice.bound(context.streamId)),
     registerWait: (runId, attempt, completion, context, toolCallId) => watchService.registerSubagentRun(
       runId, attempt, completion, context,
       deps.statements.getConversationById?.get(context.conversationId)?.project_id ?? null, toolCallId),
@@ -472,7 +482,27 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
     ...deps,
     tokenStore,
     providerRouter,
-    toolExecutor: chatToolExecutor,
+    voice,
+    toolExecutor: async (call, context) => {
+      const check = voice.bound(context.streamId) && voiceCheckKind(call.name, call.arguments)
+      if (check) {
+        voice.shell(context.streamId, check, 'running')
+        try {
+          const result = await chatToolExecutor(call, context)
+          voice.shell(context.streamId, check, result?.success === true ? 'succeeded' : result?.success === false ? 'failed' : 'finished, outcome unknown')
+          return result
+        } catch (error) {
+          voice.shell(context.streamId, check, 'stopped or failed')
+          throw error
+        }
+      }
+      if (call.name !== reportTool.name) return chatToolExecutor(call, context)
+      const session = voice.bound(context.streamId)
+      if (!session || session.scope.lineageId !== context.lineageId || context.replOwnerId || !context.allowedToolNames?.has(reportTool.name)) {
+        throw new Error('No voice session for this orchestrator.')
+      }
+      return session.report(typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments)
+    },
     defaultToolsProvider: resolveDefaultInferenceTools,
     decisionBroker,
     // Phase 3: in-process chat hooks (fires only when a request sets hooksEnabled).
@@ -485,6 +515,19 @@ export function registerHeadlessServerRoutes(app: Express, deps: HeadlessServerR
     // Graviton tools reach Claude as the `graviton` MCP server, following Settings → Tools live.
     claudeGravitonToolStates: () => readHostExecutionPreferences().values.tools,
   })
+  voice.onChange = active => {
+    chatOrchestrator.gravitonToolsChanged()
+    if (!active?.scope.lineageId) return
+    // Adopt already-running detached children through the same attempt-keyed
+    // watch as an explicit wait. Never invent a new execution or approval scope.
+    for (const child of voice.repo.runningChildren(active.scope)) {
+      if (!subagentRunService.isActive(child.handle) || !child.toolCallId) continue
+      void chatToolExecutor({ name: 'subagent_manager', id: child.toolCallId, arguments: { action: 'wait', handle: child.handle } },
+        { ...active.scope, messageId: child.messageId, streamId: child.streamId }).catch(() => {
+          console.warn('[voice] Could not attach existing child completion; monitoring terminal status only.')
+        })
+    }
+  }
   activeOrchestrators.add(chatOrchestrator)
   const stopExecutionSettingsWatch = onHostExecutionPreferencesSaved(domains => {
     if (domains.includes('tools')) chatOrchestrator.gravitonToolsChanged()

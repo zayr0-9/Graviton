@@ -60,6 +60,11 @@ export function registerBrowserUiRoutes(app: Express, root?: string): void {
   if (!root) return
   const directory = path.resolve(root)
   const index = path.join(directory, 'index.html')
+  app.get(['/', '/index.html'], (_req, res, next) => {
+    // Only the shared UI origin may ask the browser for microphone access.
+    res.setHeader('Permissions-Policy', 'microphone=(self)')
+    next()
+  })
   app.get('/', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     if (!existsSync(index)) {

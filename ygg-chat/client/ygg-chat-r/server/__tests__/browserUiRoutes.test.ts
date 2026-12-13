@@ -44,6 +44,8 @@ describe('shared browser static hosting', () => {
     const response = await fetch(origin)
     expect(await response.text()).toContain('shared app')
     expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('permissions-policy')).toBe('microphone=(self)')
+    expect((await fetch(origin + '/index.html')).headers.get('permissions-policy')).toBe('microphone=(self)')
     for (const url of ['/api/missing', '/assets/missing.js', '/.private']) {
       expect((await fetch(origin + url)).status).toBe(404)
     }

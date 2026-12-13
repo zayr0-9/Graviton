@@ -278,6 +278,26 @@ class FakeManagerRunner implements SubagentManagerRunner {
 const spawnCall = (args: Record<string, any>) => ({ id: `mgr-${Math.random()}`, name: 'subagent_manager', arguments: args })
 
 describe('createSubagentManagerExecutor', () => {
+  it('registers voice-bound detached work automatically, deduplicating an explicit wait', async () => {
+    const runner = new FakeManagerRunner()
+    const service = new WatchService()
+    const deliver = vi.fn(event => ({ ...event, delivery: 'queued' }))
+    service.configureContinuation({ retain: () => () => {}, deliver })
+    const execute = createSubagentManagerExecutor({ leafExecutor: vi.fn(), runner,
+      autoWatch: ctx => ctx.streamId === 'parent-stream',
+      registerWait: (id, attempt, completion, ctx, callId) => service.registerSubagentRun(id, attempt, completion, ctx, null, callId) })
+    try {
+      const first = await execute(spawnCall({ action: 'spawn', prompt: 'Scout' }), context())
+      expect(first.message).toContain('already registered')
+      const second = await execute(spawnCall({ action: 'spawn', prompt: 'Scout again' }), context())
+      expect(await execute(spawnCall({ action: 'wait', handle: first.handle }), context())).toMatchObject({ duplicate: true })
+      runner.setStatus(first.handle, 'completed')
+      runner.setStatus(second.handle, 'completed')
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(deliver).toHaveBeenCalledTimes(2)
+    } finally { service.shutdown() }
+  })
+
   it('registers nonblocking, deduplicated exact-attempt delivery with original spawn provenance', async () => {
     const runner = new FakeManagerRunner()
     const notify = vi.fn()

@@ -3,6 +3,12 @@ import { contextBridge, ipcRenderer } from 'electron'
 // Expose protected methods that allow the renderer process to use
 // ipcRenderer without exposing the entire object
 contextBridge.exposeInMainWorld('electronAPI', {
+  requestVoiceMicrophone: () => ipcRenderer.invoke('voice:request-microphone'),
+  onVoiceSuspend: (stop: () => void) => {
+    const listener = () => stop()
+    ipcRenderer.on('voice:suspend', listener)
+    return () => { ipcRenderer.removeListener('voice:suspend', listener) }
+  },
   dev: {
     codexDevLogsEnabled: /^(1|true|yes|on)$/i.test(process.env.YGG_CODEX_DEV_LOGS || ''),
   },

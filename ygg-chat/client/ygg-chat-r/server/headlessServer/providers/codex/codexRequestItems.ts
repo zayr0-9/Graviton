@@ -117,7 +117,7 @@ function orderedAssistantHistory(content: string, toolCalls: NonNullable<CodexMe
   return messages
 }
 
-export function toCodexRequestParts(messages: CodexInputMessage[], tools: ProviderToolDefinition[]): CodexRequestParts {
+export function toCodexRequestParts(messages: CodexInputMessage[], tools: ProviderToolDefinition[], disableHostedTools = false): CodexRequestParts {
   const instructions =
     messages
       .filter(message => (message.role === 'system' || message.role === 'developer') && message.content)
@@ -125,7 +125,7 @@ export function toCodexRequestParts(messages: CodexInputMessage[], tools: Provid
       .join('\n\n')
       .trim() || DEFAULT_CODEX_INSTRUCTIONS
   const input = messages.flatMap((message, index) => messageToCodexItems(message, index))
-  return { instructions, input, tools: [...(tools || []).map(toCodexTool), ...codexHostedTools()] }
+  return { instructions, input, tools: [...(tools || []).map(toCodexTool), ...(disableHostedTools ? [] : codexHostedTools())] }
 }
 
 export function codexHostedTools(): any[] {

@@ -54,6 +54,9 @@
   "mac": {
     "target": ["dmg", "zip"],
     "category": "public.app-category.productivity",
+    "entitlements": "electron/entitlements.mac.plist",
+    "entitlementsInherit": "electron/entitlements.mac.plist",
+    "extendInfo": { "NSMicrophoneUsageDescription": "Graviton uses the microphone for voice calls and local microphone tests." },
     "icon": "public/img/graviton-dark.icns"
   },
   "linux": {

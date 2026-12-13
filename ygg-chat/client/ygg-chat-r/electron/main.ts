@@ -5,7 +5,7 @@ import { getHostPromptStore } from '../server/hostPromptStore.js'
 import { ensureProviderModelsFile } from '../server/providerModelRegistry.js'
 import { getAuthManager, publicAuthState, disconnectAuth, importLegacyRenderer } from '../server/auth/runtime.js'
 import Conf from 'conf'
-import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, screen, shell, Tray, webContents } from 'electron'
+import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, screen, shell, systemPreferences, Tray, webContents } from 'electron'
 import autoUpdaterPkg from 'electron-updater'
 import fs from 'fs'
 import http from 'http'
@@ -85,7 +85,8 @@ let localServerUrl: string | null = null
 let localServerLanUrl: string | null = null
 let localServerError: string | null = null
 const installNativeHostSession = createNativeHostSessionInstaller(() => localServerUrl,
-  id => id === mainWindow?.webContents.id || id === floatingWindow?.webContents.id || id === agentsWindow?.webContents.id || id === appsWindow?.webContents.id)
+  id => id === mainWindow?.webContents.id || id === floatingWindow?.webContents.id || id === agentsWindow?.webContents.id || id === appsWindow?.webContents.id,
+  process.platform === 'darwin' ? id => id === mainWindow?.webContents.id : undefined)
 
 const LOCAL_SERVER_PREFERRED_PORT = 3002
 const LOCAL_SERVER_FALLBACK_PORTS = Array.from({ length: 13 }, (_, index) => LOCAL_SERVER_PREFERRED_PORT + 1 + index)
@@ -757,6 +758,7 @@ function createWindow() {
     // In debug/dev mode we want a normal close so each `npm run electron` starts fresh.
     if (!isQuitting && !isDebugMode) {
       event.preventDefault()
+      if (!window.webContents.isDestroyed()) window.webContents.send('voice:suspend')
       mainWindow?.hide()
     }
   })
@@ -1221,6 +1223,11 @@ app.whenReady().then(async () => {
         })
       )
       powerMonitor.on('resume', () => { void getAuthManager().check().catch(() => undefined) })
+      const endVoice = () => {
+        for (const window of BrowserWindow.getAllWindows()) if (!window.webContents.isDestroyed()) window.webContents.send('voice:suspend')
+      }
+      powerMonitor.on('lock-screen', endVoice)
+      powerMonitor.on('suspend', endVoice)
       localServerStarted = true
       localServerPort = localServerHandle.port
       localServerUrl = `http://${advertiseHost}:${localServerHandle.port}`
@@ -1345,6 +1352,13 @@ function mainWindowHandle(channel: string, handler: (...args: any[]) => any): vo
     return handler(event, ...args)
   })
 }
+// Only invoked on an explicit call or microphone test, never on settings mount.
+mainWindowHandle('voice:request-microphone', async () => {
+  if (process.platform !== 'darwin') return 'unsupported'
+  const status = systemPreferences.getMediaAccessStatus('microphone')
+  if (status !== 'not-determined') return status
+  return await systemPreferences.askForMediaAccess('microphone') ? 'granted' : 'denied'
+})
 mainWindowHandle('provider-models:open-file', async () => {
   const file = await ensureProviderModelsFile(app.getPath('userData'))
   const error = await shell.openPath(file)

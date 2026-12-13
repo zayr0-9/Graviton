@@ -8,11 +8,28 @@ if (!process.versions.electron) {
   const { app, BrowserWindow } = require('electron')
   const express = require('express'); const fs = require('node:fs'); const os = require('node:os')
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'graviton-workspace-smoke-')); app.setPath('userData', root)
+  const voiceHttps = process.argv.includes('--voice-https')
+  let fixtureTLS
+  if (voiceHttps) {
+    // Pin just this one ephemeral test key for the isolated Chromium process,
+    // including WSS. No changes to OS trust or the actual Graviton application.
+    const crypto = require('node:crypto')
+    const key = path.join(root, 'fixture.key')
+    try {
+      const cert = require('node:child_process').execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+        '-keyout', key, '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 })
+      fixtureTLS = { cert, key: fs.readFileSync(key) }
+      const spki = new crypto.X509Certificate(cert).publicKey.export({ type: 'spki', format: 'der' })
+      app.commandLine.appendSwitch('ignore-certificate-errors-spki-list', crypto.createHash('sha256').update(spki).digest('base64'))
+    } finally { fs.rmSync(key, { force: true }) }
+    app.commandLine.appendSwitch('use-fake-device-for-media-stream')
+    app.on('window-all-closed', () => {})
+  }
   let server; const windows = []; let exit = 1
   const timeout = setTimeout(() => { console.error('Workspace smoke timeout'); app.exit(1) }, 90000)
   app.whenReady().then(async () => {
     app.dock?.hide()
-    const host = express(); host.use(express.json())
+    const host = express(); host.use(express.json({ limit: '25mb' }))
     const uid = 'a7c485cb-99e7-4cf2-82a9-6e23b55cdfc3'; const epoch = 'fixture-epoch'; const now = new Date().toISOString()
     const slot = name => ({ slot: name, status: 'signed_out', version: 1, sessionId: null, userId: null, email: null, expiresAt: null })
     const auth = { epoch, app: slot('app'), codex: slot('codex'), user: { id: uid, email: 'local@localhost' } }
@@ -118,6 +135,42 @@ if (!process.versions.electron) {
       ]
     }
     host.get('/api/host/runtime', (_req, res) => res.json({ protocol: 1, epoch, hostId: 'fixture-host', auth, capabilities: { browserUi: true, sharedRuns: false } }))
+    const voiceOnly = voiceHttps || process.argv.includes('--voice')
+    if (voiceHttps) {
+      const hosted = await require('esbuild').build({ stdin: { contents: `export { hostClientPolicy } from './server/routes/hostClientPolicy.ts'; export { registerBrowserUiRoutes } from './server/routes/browserUiRoutes.ts'`, resolveDir: path.join(__dirname, '..') }, bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external' })
+      const api = { exports: {} }
+      new Function('require', 'module', 'exports', hosted.outputFiles[0].text)(require, api, api.exports)
+      host.use('/api/voice', api.exports.hostClientPolicy)
+      api.exports.registerBrowserUiRoutes(host, path.join(__dirname, '../dist-browser'))
+    }
+    let voiceStream, voiceStarts = 0, voiceStops = 0
+    let voiceBranch
+    host.post('/api/voice/history', (_req, res) => res.json({ entries: voiceOnly && voiceStarts ?
+      [{ id: 'user', kind: 'user', text: 'What is the status?', anchor: null, segment: 's' }] : [] }))
+    const spokenTask = 'Task (rephrased by voice):\nRun the checks.\n\nOriginal transcript (takes precedence):\nUm, run the checks.'
+    const voiceEvent = event => voiceStream.write(`data: ${JSON.stringify(event)}\n\n`)
+    if (voiceOnly) {
+      host.post('/api/voice/start', (req, res) => {
+        voiceStarts++
+        if (req.body.offer !== 'v=fixture' || req.body.anchor !== (run ? 'spoken' : 'base') || req.body.lineageId !== 'main') return res.sendStatus(400)
+        res.json({ answer: 'v=synthetic' })
+      })
+      host.post('/api/voice/events', (_req, res) => {
+        res.type('text/event-stream'); voiceStream = res
+        voiceEvent({ type: 'ready', segment: 's', entries: [] })
+        voiceEvent({ type: 'entry', entry: { kind: 'start', segment: 's', anchor: 'base', id: 'start', text: 'Voice started' } })
+        if (run) voiceEvent({ type: 'entry', entry: { kind: 'run', segment: 's', anchor: 'spoken', id: 'adopted', text: 'Same agent', streamId: run.streamId } })
+      })
+      host.post('/api/voice/handoff-unconfirmed', (req, res) => {
+        if (req.body.id !== 'blocked-command' || !req.body.owner) return res.sendStatus(400)
+        voiceEvent({ type: 'entry', entry: { kind: 'handoff', id: 'failed', text: 'Handoff not confirmed. Check the execution agent before retrying.', segment: 's', anchor: 'base' } })
+        res.json({ ok: true })
+      })
+      host.post('/api/voice/stop', (_req, res) => { voiceStops++; res.json({ ok: true }) })
+      rows = [{ ...row('base', 'user', 'Prior conversation', null), lineage_id: 'main' }]
+      host.get('/api/gw/conversations/c1/lineages/:lineage/transcript-revisions', (_req, res) => res.json([]))
+      host.get('/api/conversations/c1/subagents', (_req, res) => res.json({ runs: [] }))
+    }
     host.get('/api/host/auth/status', (_req, res) => res.json(auth))
     host.get('/api/host/auth/events', (_req, res) => { res.type('text/event-stream'); res.write(`data: ${JSON.stringify(auth)}\n\n`) })
     host.get('/api/host/execution-preferences', (_req, res) => res.json({ hostId: 'fixture-host', epoch, revision: 0, values: {} }))
@@ -236,10 +289,26 @@ if (!process.versions.electron) {
     host.get('/api/jobs', (_req, res) => res.json({ success: true, jobs: [] }))
     host.post('/api/conversations/c1/admissions', (req, res) => {
       const body = req.body
+      if (voiceOnly && body.isBranch) {
+        voiceBranch = body
+        res.status(409).json({ error: 'Fixture ends at branch admission' }); return
+      }
       if (receipts.has(body.operationId)) { res.json(receipts.get(body.operationId)); return }
       if (run) { res.status(409).json({ error: 'Fixture expects direct queue for active UI' }); return }
       executions++; run = body
       projector = new projectorModule.exports.RunSnapshotProjector()
+      if (voiceOnly) {
+        if (body.parentId !== 'base' || body.content !== spokenTask || body.provider !== 'zai' || body.operationId !== 'voice-command' || body.manualCompaction) {
+          res.status(400).json({ error: 'Unexpected voice handoff' }); return
+        }
+        const receipt = { status: 'accepted', epoch, operationId: body.operationId, conversationId: 'c1', streamId: body.streamId, lineageId: 'main', parentId: 'base', disposition: 'started' }
+        receipts.set(body.operationId, receipt); res.json(receipt)
+        rows.push({ ...row('spoken', 'user', body.content, 'base'), lineage_id: 'main' })
+        publish({ type: 'started', operation: 'send', conversationId: 'c1', parentId: 'spoken', lineageId: 'main', provider: body.provider, modelName: body.modelName, streamId: body.streamId })
+        publish({ type: 'user_message_persisted', message: rows.at(-1), lineageId: 'main' })
+        publish({ type: 'chunk', part: 'text', delta: 'Agent partial reply' })
+        return
+      }
       if (executions > 1) {
         const head = rows.at(-1).id
         if (body.parentId !== head) { console.error('Fixture stale parent', body.parentId, 'expected', head); run = undefined; res.status(409).json({ code: 'lineage_mismatch', error: 'The selected parent is not the current branch head. Reload or explicitly branch.' }); return }
@@ -307,14 +376,15 @@ if (!process.versions.electron) {
     host.use('/api', (req, res) => { unexpected.add(`${req.method} ${req.path}`); res.status(500).json({ error: 'Unexpected fixture endpoint' }) })
     host.get('/blank', (_req, res) => res.send('<!doctype html><body>Fixture</body>'))
     host.use(express.static(path.join(__dirname, '../dist-browser')))
-    server = host.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve))
+    server = fixtureTLS ? require('node:https').createServer(fixtureTLS, host).listen(0, '127.0.0.1') : host.listen(0, '127.0.0.1')
+    await new Promise(resolve => server.once('listening', resolve))
     const { WebSocketServer } = require('ws')
     const sockets = new WebSocketServer({ server })
     sockets.on('connection', socket => socket.on('message', raw => {
       const message = JSON.parse(String(raw))
       if (message.type === 'subscribe') socket.send(JSON.stringify({ type: 'subscribed', timestamp: Date.now() }))
     }))
-    const origin = `http://127.0.0.1:${server.address().port}`
+    const origin = `${voiceHttps ? 'https' : 'http'}://127.0.0.1:${server.address().port}`
     const wait = async (window, expression, label) => {
       for (let i = 0; i < 200; i++) { if (await window.webContents.executeJavaScript(expression)) return; await new Promise(resolve => setTimeout(resolve, 50)) }
       throw new Error(`${label}: ${await window.webContents.executeJavaScript('document.body.innerText.slice(-2500)')}`)
@@ -328,9 +398,14 @@ if (!process.versions.electron) {
     const highlightedFilesOnly = process.argv.includes('--highlighted-files')
     const documentsOnly = process.argv.includes('--documents')
     for (let i = 0; i < (highlightedFilesOnly || documentsOnly || inlineAppsOnly || compactContextOnly || groupedStepsOnly || messageHistoryOnly || selectionCopyOnly || expandedPaddingOnly || rightBarOnly ? 1 : 2); i++) {
+      if (voiceOnly && i === 1) Object.assign(auth.codex, { status: 'ready', sessionId: 'synthetic', version: 2 })
       const window = new BrowserWindow({ show: false, width: i ? 390 : 1280, height: i ? 844 : 900, useContentSize: true, webPreferences: { contextIsolation: true, nodeIntegration: false, partition: `workspace-fixture-${i}` } }); windows.push(window)
       window.webContents.on('console-message', details => { if (details.level === 'error') console.error('Renderer:', details.message) })
       await window.loadURL(origin + '/blank')
+      if (voiceHttps && i === 1) {
+        window.webContents.debugger.attach('1.3')
+        await window.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+      }
       await window.webContents.executeJavaScript(`localStorage.setItem('currentProvider','Z.AI / GLM')`)
       if (inlineAppsOnly || groupedStepsOnly) await window.webContents.executeJavaScript(`localStorage.setItem('chat:groupToolReasoningRuns','true')`)
       if (compactContextOnly || documentsOnly || timelineOnly) await window.webContents.executeJavaScript(`localStorage.setItem('chat:heimdallVisible','false')`)
@@ -342,6 +417,323 @@ if (!process.versions.electron) {
         if (!snapshotQueries.slice(firstSnapshot).length || snapshotQueries.slice(firstSnapshot).some(q => q.scope !== 'branch')) throw new Error('Phone fetched a full conversation on entry')
       }
       if (await window.webContents.executeJavaScript('!!window.electronAPI')) throw new Error('Unexpected preload')
+    }
+    if (voiceOnly) {
+      const [desktop, phone] = windows
+      const mic = 'button[aria-label="Start voice call"]'
+      for (const win of windows) await wait(win, `!!document.querySelector('${mic}:not(:disabled)') && document.body.innerText.includes('Prior conversation')`, 'Voice button or active conversation missing')
+      await click(desktop, mic)
+      await wait(desktop, `document.querySelector('dialog[open]')?.innerText.includes('Sign in to OpenAI')`, 'No sign-in gate')
+      if (voiceStarts) throw new Error('Signed-out voice made a call')
+      await click(desktop, 'dialog[open] button')
+      await fill(phone, 'Keep my draft')
+      if (voiceHttps) {
+        await wait(phone, `window.isSecureContext && location.protocol === 'https:' && navigator.maxTouchPoints > 0 && document.featurePolicy.allowsFeature('microphone')`, 'Missing secure touch environment')
+        console.log('Checking microphone permission')
+        let allowed = false, requests = 0
+        phone.webContents.session.setPermissionRequestHandler((contents, permission, reply, details) => {
+          const audio = contents === phone.webContents && permission === 'media' && details.isMainFrame && details.mediaTypes?.join() === 'audio'
+          if (audio) requests++
+          reply(audio && allowed)
+        })
+        await click(phone, 'button[aria-label="Chat settings"]')
+        const test = '[aria-label="Test microphone"]'
+        await wait(phone, `!!document.querySelector('${test}:not(:disabled)')`, 'Missing permission action')
+        if (requests) throw new Error('Settings prompted on mount')
+        await click(phone, test)
+        await wait(phone, `document.querySelector('section[aria-label="Voice"] [role="alert"]')?.innerText.toLowerCase().includes('allow microphone')`, 'Missing microphone denial guidance')
+        if (voiceStarts || requests !== 1) throw new Error('Unexpected request after denial')
+        allowed = true
+        await click(phone, test)
+        await wait(phone, `!!document.querySelector('[aria-label="Microphone level"]')`, 'Retry did not activate Chromium fake device')
+        if (requests !== 2 || voiceStarts) throw new Error('Expected one local microphone retry')
+        await click(phone, '[aria-label="Stop audio test"]')
+        await click(phone, 'button[aria-label="Close settings"]')
+        await wait(phone, `!document.querySelector('#voice-input')`, 'Permission test settings did not unmount')
+        console.log('PASS pinned loopback HTTPS, touch viewport, audio-only permission denial and retry with Chromium fake hardware')
+      }
+      await phone.webContents.executeJavaScript(`
+        // Real Web Audio analyser + generated signal. No capture, hardware output or provider.
+        window.sourceAudio = new AudioContext()
+        window.volumeNode = sourceAudio.createGain()
+        volumeNode.gain.value = 0
+        const oscillator = sourceAudio.createOscillator()
+        oscillator.connect(volumeNode); oscillator.start(); void sourceAudio.resume()
+        window.voiceTracks = []; window.voiceSinks = []
+        window.deviceList = [ {kind:'audioinput', deviceId:'desk', label:'Desk mic'}, {kind:'audiooutput', deviceId:'phones', label:'Headphones'} ]
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: Object.assign(new EventTarget(), {
+          enumerateDevices: async () => deviceList,
+          getUserMedia: async constraints => {
+            const dest = sourceAudio.createMediaStreamDestination(); volumeNode.connect(dest)
+            window.fakeMic = dest.stream.getAudioTracks()[0]
+            fakeMic.input = constraints.audio.deviceId?.exact || ''
+            voiceTracks.push(fakeMic)
+            return dest.stream
+          }
+        }) })
+        HTMLMediaElement.prototype.setSinkId = async function(id) {
+          if (id === 'missing') throw new DOMException('Disconnected', 'NotFoundError')
+          voiceSinks.push(id); Object.defineProperty(this, 'sinkId', { configurable: true, value: id })
+        }
+        HTMLMediaElement.prototype.play = async function() {
+          if (window.blockPlayback) throw new DOMException('Tap needed', 'NotAllowedError')
+          window.played = this
+        }
+        window.RTCPeerConnection = class {
+          iceGatheringState = 'complete'
+          addTrack(track) { window.senderTrack = track; return { replaceTrack: async next => { window.senderTrack = next } } }
+          createDataChannel() { return window.voiceChannel = {readyState:'open', cues:[], send(data) { this.cues.push(JSON.parse(data)) }} }
+          createOffer() { return { sdp:'v=fixture' } }
+          setLocalDescription(x) { this.localDescription = x }
+          setRemoteDescription() {
+            if (fakeMic.enabled) throw new Error('Unmuted before ready')
+            const remote = sourceAudio.createMediaStreamDestination().stream
+            this.ontrack({streams:[remote],track:remote.getAudioTracks()[0]})
+          }
+          close() {}
+        }; true
+      `)
+      const settings = async () => {
+        await click(phone, 'button[aria-label="Chat settings"]')
+        await wait(phone, `!!document.querySelector('#voice-input option[value="desk"]') && !!document.querySelector('#voice-output option[value="phones"]')`, 'Voice devices missing')
+      }
+      const closeSettings = async () => {
+        await click(phone, 'button[aria-label="Close settings"]')
+        await wait(phone, `!document.querySelector('#voice-input')`, 'Settings did not close')
+      }
+      const choose = async (kind, id) => {
+        await phone.webContents.executeJavaScript(`(() => { const s = document.querySelector('#voice-${kind}'); s.value = '${id}'; s.dispatchEvent(new Event('change', { bubbles:true })) })()`)
+        await wait(phone, `!document.querySelector('#voice-${kind}').disabled && document.querySelector('#voice-${kind}').value === '${id}'`, 'Device selection failed')
+      }
+      const level = `Number(document.querySelector('[aria-label="Microphone level"]')?.getAttribute('aria-valuenow'))`
+      const filter = async value => {
+        await phone.webContents.executeJavaScript(`(() => {
+          const slider = document.querySelector('#voice-noise-filter')
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '${value}')
+          slider.dispatchEvent(new Event('input', { bubbles:true }))
+        })()`)
+        await wait(phone, `localStorage.getItem('voice:noiseFiltering') === '${value}'`, 'Noise filter was not saved')
+      }
+      await settings()
+      if (await phone.webContents.executeJavaScript('voiceTracks.length')) throw new Error('Settings activated capture without a click')
+      await choose('input', 'desk'); await choose('output', 'phones')
+      await click(phone, '[aria-label="Test microphone"]')
+      await wait(phone, `!!document.querySelector('[role="meter"][aria-label="Microphone level"]') && fakeMic.input==='desk' && ${level} === 0`, 'Mic test did not start silent')
+      await phone.webContents.executeJavaScript('volumeNode.gain.value = 0.08')
+      await wait(phone, `${level} > 25 && document.body.innerText.includes('Mic open')`, 'Local test meter did not respond to input')
+      await wait(phone, `${level} === 0 && document.body.innerText.includes('Mic cut')`, 'Steady tone held the mic open')
+      await click(phone, '[aria-label="Mic auto-cut"]')
+      await wait(phone, `document.querySelector('#voice-cutoff').disabled && ${level} > 25 && localStorage.getItem('voice:micCutoff') === 'off'`, 'Disabling auto-cut did not reopen the mic')
+      await click(phone, '[aria-label="Mic auto-cut"]')
+      await filter(0)
+      await wait(phone, `document.querySelector('output[for="voice-noise-filter"]').textContent === 'Off' && voiceTracks.length === 1`, 'Local mic test replaced the track on adjustment')
+      await filter(80)
+      await click(phone, '[aria-label="Stop audio test"]')
+      await wait(phone, `fakeMic.readyState === 'ended' && !document.querySelector('[role="meter"][aria-label="Microphone level"]')`, 'Local test did not release microphone')
+      await click(phone, '[aria-label="Test speaker"]')
+      await wait(phone, `voiceSinks[0] === 'phones' && window.played?.sinkId === 'phones'`, 'Speaker test used wrong output')
+      await closeSettings()
+      if (voiceStarts) throw new Error('Local audio tests contacted the voice host')
+      await click(phone, mic)
+      await wait(phone, `document.querySelector('dialog[open]')?.innerText.includes('Start a voice call?')`, 'No consent gate')
+      if (voiceHttps) await phone.webContents.executeJavaScript('window.blockPlayback = true')
+      await click(phone, 'dialog[open] button:last-child')
+      if (voiceHttps) {
+        await wait(phone, `document.body.innerText.includes('Tap to enable audio and mic') && !senderTrack.enabled && !fakeMic.enabled`, 'Blocked playback left microphone enabled')
+        await phone.webContents.executeJavaScript(`window.blockPlayback = false; [...document.querySelectorAll('button')].find(b => b.textContent === 'Tap to enable audio and mic').click()`, true)
+      }
+      await wait(phone, `window.fakeMic.enabled && document.body.innerText.includes('Voice started') && ${level} > 25 && fakeMic.input === 'desk' && senderTrack.enabled && senderTrack !== fakeMic && played.sinkId === 'phones' && !played.muted && voiceSinks.length === 2`, 'Voice failed to activate with saved devices')
+      await phone.webContents.executeJavaScript('volumeNode.gain.value = 0')
+      await wait(phone, `${level} === 0 && document.body.innerText.includes('Mic cut')`, 'Meter did not return to silence')
+      await settings()
+      await wait(phone, `document.querySelector('#voice-noise-filter').value === '80'`, 'Noise setting lost across reopen')
+      await phone.webContents.executeJavaScript(`window.previousSender = senderTrack; true`)
+      await filter(20)
+      await click(phone, 'section[aria-label="Voice"] button')
+      await wait(phone, `document.querySelector('#voice-noise-filter').value === '65' && previousSender === senderTrack && senderTrack.enabled`, 'Live filtering restarted the call or failed to reset')
+      await choose('input', '')
+      await wait(phone, `senderTrack !== previousSender && senderTrack.enabled && fakeMic.enabled && fakeMic.input === '' && previousSender.readyState === 'ended' && voiceTracks[1].readyState === 'ended'`, 'Switching microphones did not replace and stop the old track')
+      await phone.webContents.executeJavaScript(`deviceList.push({kind:'audiooutput',deviceId:'missing',label:'USB'}); navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`)
+      await wait(phone, `!!document.querySelector('#voice-output option[value="missing"]')`, 'Hot plug did not refresh options')
+      await phone.webContents.executeJavaScript(`(() => { const s=document.querySelector('#voice-output'); s.value='missing'; s.dispatchEvent(new Event('change',{bubbles:true})) })()`)
+      await wait(phone, `document.body.innerText.includes('Speaker unavailable') && played.sinkId === 'phones' && document.querySelector('#voice-output').value === 'phones'`, 'Failed switch lost the active speaker')
+      await choose('output', '')
+      await wait(phone, `played.sinkId === '' && voiceSinks.at(-1) === ''`, 'Default output was not restored')
+      await closeSettings()
+      await phone.webContents.executeJavaScript('volumeNode.gain.value = 0.1')
+      await wait(phone, `${level} > 25`, 'Input feedback stopped after live switching')
+      voiceEvent({type:'connection', reconnecting:true})
+      await wait(phone, `!senderTrack.enabled && played.muted && !document.querySelector('[role="meter"][aria-label="Microphone level"]')`, 'Reconnecting left capture enabled')
+      voiceEvent({type:'connection', reconnecting:false})
+      await wait(phone, `senderTrack.enabled && !played.muted && ${level} > 25`, 'Reconnecting did not restore the selected microphone')
+      const mute = 'button[aria-label="Mute microphone"]', unmute = 'button[aria-label="Unmute microphone"]'
+      const muted = `!fakeMic.enabled && !senderTrack.enabled && !played.muted && !!document.querySelector('${unmute}') && document.body.innerText.includes('Microphone muted') && !document.querySelector('[aria-label="Microphone level"]')`
+      await click(phone, mute)
+      await wait(phone, muted, 'Mute did not silence capture and outbound audio while preserving playback')
+      await settings()
+      await choose('input', 'desk')
+      await wait(phone, `fakeMic.input === 'desk' && !senderTrack.enabled && !fakeMic.enabled && document.querySelector('section[aria-label="Voice"]').innerText.includes('Microphone muted')`, 'Device change lost mute')
+      await closeSettings()
+      voiceEvent({type:'connection', reconnecting:true})
+      await wait(phone, `played.muted && !senderTrack.enabled`, 'Muted call did not reconnect')
+      voiceEvent({type:'connection', reconnecting:false})
+      await wait(phone, muted, 'Reconnecting undid microphone mute')
+      if (voiceHttps) {
+        await phone.webContents.executeJavaScript(`played.onpause()`)
+        await wait(phone, `document.body.innerText.includes('Tap to enable audio')`, 'Muted playback recovery was unavailable')
+        await phone.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Tap to enable audio').click()`, true)
+        await wait(phone, `${muted} && !document.body.innerText.includes('Tap to enable audio')`, 'Resuming playback unmuted the microphone')
+      }
+      await click(phone, unmute)
+      await wait(phone, `fakeMic.enabled && senderTrack.enabled && !played.muted && ${level} > 25`, 'Unmute failed to resume input')
+      const wireTurn = (type, role, id) => phone.webContents.executeJavaScript(`voiceChannel.onmessage({ data: JSON.stringify({type:'turn.${type}',turn:{role:'${role}', id:'${id}'}}) })`)
+      await wireTurn('created', 'user', 'u0')
+      await wireTurn('done', 'user', 'u0'); await wireTurn('created', 'assistant', 'a0'); await wireTurn('done', 'assistant', 'a0')
+      await wireTurn('created', 'user', 'u1')
+      await wait(phone, `document.body.innerText.includes('Hearing you…')`, 'Missing provider recognition feedback')
+      await phone.webContents.executeJavaScript('volumeNode.gain.value = 0')
+      await wait(phone, `voiceChannel.cues.length === 1 && voiceChannel.cues[0].type === 'session.context.append' && document.body.innerText.includes('Waiting for a reply…')`, 'Unfinished turn did not recover after silence')
+      await wireTurn('done', 'user', 'u1'); await wireTurn('created', 'assistant', 'a1')
+      await wait(phone, `document.body.innerText.includes('Speaking') && senderTrack.enabled`, 'Assistant playback blocked microphone')
+      await wireTurn('done', 'assistant', 'a1')
+      const entry = (id, kind, text, streamId) => voiceEvent({ type: 'entry', entry: { id, kind, text, segment: 's', anchor: 'base', streamId } })
+      voiceEvent({ type: 'entry', entry: { id: 'user', kind: 'user', text: 'What is the status?', segment: 's', anchor: null } })
+      await wait(phone, `!!document.querySelector('[aria-label="Branch voice message"]')`, 'Missing branch on the first spoken message')
+      await click(phone, '[aria-label="Branch voice message"]')
+      await wait(phone, `document.querySelector('[aria-label="Edit voice message for branch"]')?.value === 'What is the status?'`, 'Branch editor lost original speech')
+      await phone.webContents.executeJavaScript(`document.querySelector('[aria-label="Edit voice message for branch"]').nextElementSibling.firstElementChild.click()`)
+      await wireTurn('created', 'user', 'u2')
+      await phone.webContents.executeJavaScript(`voiceChannel.onmessage({ data: JSON.stringify({type:'delegation.created', item:{type:'delegation',target:'client',id:'handoff',user_bidi_turn_id:'u2'}}) })`)
+      await wait(phone, `voiceChannel.cues.length === 2 && voiceChannel.cues[1].type === 'delegation.context.append'`, 'Missing spoken handoff acknowledgement')
+      entry('requested', 'handoff', 'Voice requested a handoff to the execution agent.')
+      await wait(phone, `document.querySelector('[aria-label="Voice handoff"]')?.innerText.includes('requested a handoff')`, 'Missing handoff while waiting for transcript')
+      await wireTurn('done', 'user', 'u2')
+      entry('status', 'progress', 'Tests passed. Build running.')
+      entry('reply', 'assistant', 'The tests passed.')
+      entry('run', 'run', 'Selected model', 'existing-run')
+      await wait(phone, `document.body.innerText.includes('The tests passed.') && document.body.innerText.includes('Orchestrator')`, 'Captions or timeline missing')
+      await click(phone, '.subagent-timeline-control')
+      await wait(phone, `document.querySelector('[aria-label="Close subagent transcript"]')?.closest('[role="dialog"]')?.innerText.includes('Orchestrator transcript')`, 'Missing orchestrator viewer')
+      await click(phone, '[aria-label="Close subagent transcript"]')
+      for (const dark of [false, true]) {
+        await phone.webContents.executeJavaScript(`document.documentElement.classList.toggle('dark', ${dark});
+          localStorage.setItem('chat:customThemeEnabled', 'true');
+          localStorage.setItem('chat:customTheme', JSON.stringify({ colors: {
+            composerToggleActiveBg: { light: '#f0e2ff', dark: '#332248' }, composerToggleActiveText: { light: '#572287', dark: '#f4ddff' },
+            toolJobsPrimaryText: { light: '#123456', dark: '#e1e2e3' },
+            settingsCustomThemesCardBg: { light: '#f3f7ff', dark: '#182437' },
+            settingsCustomThemesPrimaryButtonBg: { light: '#1555a6', dark: '#84c5ff' },
+            settingsCustomThemesTitleText: { light: '#123456', dark: '#e1e2e3' },
+            settingsCustomThemesButtonBg: { light: '#ffffff', dark: '#1a2430' },
+            settingsCustomThemesButtonText: { light: '#234567', dark: '#c1d2e3' }
+          }})); window.dispatchEvent(new Event('chatCustomThemeChange'))`)
+        await wait(phone, `(() => {
+          const meter = document.querySelector('[role="meter"][aria-label="Microphone level"]')
+          if (!meter || getComputedStyle(meter).color !== '${dark ? 'rgb(225, 226, 227)' : 'rgb(18, 52, 86)'}' || meter.getBoundingClientRect().right > innerWidth) return false
+          const handoff = document.querySelector('[aria-label="Voice handoff"]')
+          if (!handoff || getComputedStyle(handoff).color !== getComputedStyle(meter).color || handoff.getBoundingClientRect().right > innerWidth) return false
+          const btn = document.querySelector('button[aria-label="End voice call"]'); if(!btn) return false
+          const micButton = document.querySelector('${mute}')
+          if (!micButton || micButton.nextElementSibling !== btn || getComputedStyle(micButton).color !== getComputedStyle(meter).color) return false
+          const css = getComputedStyle(btn), rect = btn.getBoundingClientRect()
+          const luma = s => s.match(/[0-9]+/g).slice(0,3).reduce((sum,c,i) => { const v = Number(c)/255; return sum + [0.2126,0.7152,0.0722][i] * (v <= 0.04045 ? v/12.92 : ((v+.055)/1.055)**2.4) }, 0)
+          const fg = luma(css.color), bg = luma(css.backgroundColor)
+          return css.color === '${dark ? 'rgb(244, 221, 255)' : 'rgb(87, 34, 135)'}' && rect.right <= innerWidth && rect.width >= 40 && (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05) >= 4.5
+        })()`, 'Voice button or meter contrast or reachability failed')
+        await click(phone, mute)
+        await wait(phone, `${muted} && (() => {
+          const button = document.querySelector('${unmute}'), rect = button.getBoundingClientRect()
+          const css = getComputedStyle(button), active = getComputedStyle(button.nextElementSibling)
+          return css.color === active.color && css.backgroundColor === active.backgroundColor && rect.left >= 0 && rect.width >= 40 && rect.right <= innerWidth
+        })()`, 'Mute control missed active theme contrast or touch sizing')
+        await click(phone, unmute)
+        await wait(phone, `fakeMic.enabled && senderTrack.enabled`, 'Mute did not toggle off')
+        if (voiceHttps) {
+          await phone.webContents.executeJavaScript(`window.blockPlayback = true; played.onpause()`)
+          await wait(phone, `(() => {
+            const button = [...document.querySelectorAll('button')].find(el => el.textContent === 'Tap to enable audio and mic')
+            if (!button || fakeMic.enabled || senderTrack.enabled) return false
+            const css = getComputedStyle(button)
+            return css.color === '${dark ? 'rgb(193, 210, 227)' : 'rgb(35, 69, 103)'}' && css.backgroundColor === '${dark ? 'rgb(26, 36, 48)' : 'rgb(255, 255, 255)'}' && button.getBoundingClientRect().right <= innerWidth
+          })()`, 'Playback recovery did not use readable custom theme colors')
+          await phone.webContents.executeJavaScript(`window.blockPlayback = false; [...document.querySelectorAll('button')].find(b => b.textContent === 'Tap to enable audio and mic').click()`, true)
+          await wait(phone, `fakeMic.enabled && senderTrack.enabled`, 'Tap did not resume mic')
+        }
+        await settings()
+        await wait(phone, `(() => {
+          const card = document.querySelector('section[aria-label="Voice"]')
+          const luma = s => s.match(/[0-9]+/g).slice(0,3).reduce((sum,c,i) => { const v = Number(c)/255; return sum + [0.2126,0.7152,0.0722][i] * (v <= 0.04045 ? v/12.92 : ((v+.055)/1.055)**2.4) }, 0)
+          const slider = card.querySelector('#voice-noise-filter')
+          const cutoff = card.querySelector('#voice-cutoff')
+          if (getComputedStyle(cutoff).accentColor !== getComputedStyle(slider).accentColor || cutoff.getBoundingClientRect().right > innerWidth) return false
+          const accent = luma(getComputedStyle(slider).accentColor), back = luma(getComputedStyle(card).backgroundColor)
+          if ((Math.max(accent, back)+.05)/(Math.min(accent, back)+.05) < 3 || slider.getBoundingClientRect().right > innerWidth) return false
+          return getComputedStyle(card).color === '${dark ? 'rgb(225, 226, 227)' : 'rgb(18, 52, 86)'}' && [card, ...card.querySelectorAll('select, button')].every(el => {
+            const css = getComputedStyle(el), fg = luma(css.color), bg = luma(css.backgroundColor)
+            return el.getBoundingClientRect().right <= innerWidth && (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05) >= 4.5
+          })
+        })()`, 'Voice settings contrast or reachability failed')
+        await closeSettings()
+      }
+      voiceEvent({ type: 'delegate', text: '/blocked', id: 'blocked-command' })
+      await wait(phone, `document.body.innerText.includes('Handoff not confirmed')`, 'Rejected handoff was invisible in the transcript')
+      await click(phone, '[aria-label="Dismiss voice error"]')
+      if (executions) throw new Error('Known status or blocked request triggered a new execution')
+      entry('command', 'user', 'Um, run the checks.')
+      entry('agent', 'run', 'Selected agent', 'voice-command')
+      const command = { type: 'delegate', text: spokenTask, id: 'voice-command' }
+      voiceEvent(command); voiceEvent(command)
+      await wait(phone, `!!document.querySelector('button[aria-label="Stop generation"]')`, 'Spoken work failed to start')
+      entry('started', 'handoff', 'Execution agent started working on your request.')
+      await wait(phone, `document.body.innerText.includes('Execution agent started working')`, 'Missing execution confirmation')
+      voiceEvent({ type: 'entry', entry: { id: 'hide', kind: 'hidden', text: '', segment: 's', anchor: 'spoken', streamId: 'voice-command' } })
+      await wait(phone, `document.querySelector('.subagent-timeline-control')?.innerText.includes('Running') && !document.body.innerText.includes('Agent partial reply')`, 'Agent output did not move to the panel')
+      await click(phone, '.subagent-timeline-control')
+      await wait(phone, `document.querySelector('[aria-label="Transcript messages"]')?.innerText.includes('Agent partial reply')`, 'Live agent partial missing from modal')
+      await click(phone, '[aria-label="Close subagent transcript"]')
+      const followUp = 'Task (rephrased by voice):\nCheck one more file.\n\nOriginal transcript (takes precedence):\nAnd, uh, check one more file.'
+      voiceEvent({ type: 'delegate', text: followUp, id: 'follow-up' })
+      for (let i = 0; !queued && i < 80; i++) await new Promise(resolve => setTimeout(resolve, 25))
+      if (executions !== 1 || queued?.content !== followUp) throw new Error('Voice did not steer the original run exactly once')
+      entry('queued', 'handoff', 'Request queued for the execution agent.')
+      await wait(phone, `document.body.innerText.includes('Request queued for the execution agent')`, 'Missing queue confirmation')
+      await click(phone, mute)
+      await wait(phone, muted, 'Mute unavailable while the agent was running')
+      await click(phone, 'button[aria-label="End voice call"]')
+      await wait(phone, `document.body.innerText.includes('Agent partial reply') && !!document.querySelector('button[aria-label="Stop generation"]')`, 'Mic off did not return the running agent inline')
+      await wait(phone, `fakeMic.readyState === 'ended' && !!document.querySelector('${mic}') && document.querySelector('textarea[placeholder="Type your message..."]').value === 'Keep my draft'`, 'Hangup lost draft or did not stop mic')
+      for (let i = 0; !voiceStops && i < 40; i++) await new Promise(resolve => setTimeout(resolve, 25))
+      if (voiceStarts !== 1 || voiceStops !== 1) throw new Error(`Wrong call count ${voiceStarts}/${voiceStops}`)
+      await wait(phone, `voiceTracks.every(track => track.readyState === 'ended') && !document.querySelector('[role="meter"][aria-label="Microphone level"]')`, 'A microphone outlived the call')
+      await click(phone, mic)
+      await wait(phone, `fakeMic.enabled && !!document.querySelector('${mute}') && document.body.innerText.includes('Same agent') && !document.body.innerText.includes('Agent partial reply') && !!document.querySelector('button[aria-label="Stop generation"]')`, 'Re-entering voice during a turn did not adopt it')
+      // The turn is saved before its host marker arrives on the voice channel. It must not flash in chat.
+      rows.push({ ...row('voice-step', 'assistant', 'Agent partial reply', 'spoken'), lineage_id: 'main', meta: { runStatistics: { version: 1, streamId: run.streamId, kind: 'model_response' } } })
+      publish({ type: 'assistant_message_persisted', message: rows.at(-1), lineageId: 'main' })
+      await new Promise(resolve => setTimeout(resolve, 500))
+      if (await phone.webContents.executeJavaScript(`document.body.innerText.includes('Agent partial reply')`)) throw new Error('A saved agent step appeared in chat during voice')
+      await click(phone, '.subagent-timeline-control')
+      await wait(phone, `document.querySelector('[aria-label="Transcript messages"]')?.innerText.includes('Agent partial reply')`, 'Reattached transcript lost the saved step')
+      await click(phone, '[aria-label="Close subagent transcript"]')
+      if (voiceHttps) {
+        await phone.webContents.executeJavaScript(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`)
+        await wait(phone, `fakeMic.readyState === 'ended' && senderTrack.readyState === 'ended' && played.srcObject === null`, 'Backgrounded phone retained audio')
+        console.log('PASS blocked playback recovery, muted until tap, background releases both tracks')
+      } else await click(phone, 'button[aria-label="End voice call"]')
+      await wait(phone, `fakeMic.readyState === 'ended' && document.body.innerText.includes('Agent partial reply')`, 'Hanging up a second time lost the saved turn')
+      if (executions !== 1 || voiceStarts !== 2) throw new Error('Re-entry duplicated work')
+      await wait(phone, `!!document.querySelector('[aria-label="Branch voice message"]')`, 'History lost first voice branch action')
+      await click(phone, '[aria-label="Branch voice message"]')
+      await phone.webContents.executeJavaScript(`(() => {
+        const area = document.querySelector('[aria-label="Edit voice message for branch"]')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, 'Edited root')
+        area.dispatchEvent(new Event('input', { bubbles: true }))
+      })()`)
+      await phone.webContents.executeJavaScript(`document.querySelector('[aria-label="Edit voice message for branch"]').nextElementSibling.lastElementChild.click()`)
+      for (let i = 0; !voiceBranch && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 25))
+      if (voiceBranch?.content !== 'Edited root' || voiceBranch.parentId != null || voiceBranch.lineageId != null || voiceBranch.attachmentsBase64?.length || voiceBranch.selectedFiles?.length) throw new Error('Voice fork did not submit an isolated root')
+      console.log('PASS voice: local mic/speaker tests, filtered signal and silence, live sensitivity, pause recovery, saved devices, hot switching, reconnect, sign-in, consent, muted setup, captions, status, agent modal, compact light/dark contrast, handoff acknowledgement and requested/started/queued/unconfirmed rows, delegation, steering, hangup, draft, re-entry')
+      exit = 0; return
     }
     if (timelineOnly) {
       const [desktop, phone] = windows
@@ -1939,7 +2331,7 @@ if (!process.versions.electron) {
     }
   }).catch(error => console.error(error)).finally(async () => {
     clearTimeout(timeout); for (const window of windows) window.destroy()
-    if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) }
+    if (server) { server.closeAllConnections(); await Promise.race([new Promise(resolve => server.close(resolve)), new Promise(resolve => setTimeout(resolve, 1500))]) }
     try { fs.rmSync(root, { recursive: true, force: true }) } catch {}
     app.exit(exit)
   })

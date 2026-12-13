@@ -1,5 +1,10 @@
 import { selectHostFolder } from '../platform/hostPathPicker'
 import { newClientId } from '../helpers/clientId'
+import { useVoiceSession } from '../hooks/useVoiceSession'
+import { VoiceControl, VoiceRow, VoiceStatus } from '../components/ChatPane/VoiceControl'
+import { interleaveVoice, liveVoiceRows } from '../features/chats/voiceRows'
+import { VoiceAgentPreview } from '../components/ChatPane/VoiceAgentPreview'
+import type { VoiceEntry } from '../../../../shared/voice'
 import { isBrowserClient, isHostClient, isNativeShell, supportsBranchSnapshots } from '../platform/clientCapabilities'
 import { ConversationOpeningOverlay } from '../components/ChatPane/ConversationOpeningOverlay'
 import { useModelSwitchConfirmation } from '../hooks/useModelSwitchConfirmation'
@@ -299,6 +304,7 @@ type ParsedMessageData = {
 }
 
 type VirtualRenderRow =
+  | { kind: 'voice'; key: string; entry: VoiceEntry }
   | { kind: 'run_stats'; key: string; statistics: RunStatisticsFooterData }
   | {
       kind: 'message_row'
@@ -389,7 +395,7 @@ const BranchSubagentTimeline = React.memo(function BranchSubagentTimeline({
   tipId?: string
 }) {
   const runs = useBranchSubagents(conversationId, lineageId, parentActive, tipId)
-  if (!runs.length) return null
+  if (!runs.length && !props.orchestrator) return null
   return <div className='mx-2 mt-2 mb-1'><SubagentTimeline {...props} runs={runs} /></div>
 })
 
@@ -905,6 +911,8 @@ const drawsWithoutReasoning = (msg: Message, parsed: ParsedMessageData, layout: 
   })
 }
 
+
+const noVoiceRows: ReadonlySet<string> = new Set()
 
 function Chat() {
   const dispatch = useAppDispatch()
@@ -2184,10 +2192,20 @@ function Chat() {
     }
   }, [])
 
+  const voice = useVoiceSession({ conversationId: String(currentConversationId ?? ''), lineageId: transcriptLineageId }, selectedPath,
+    !!currentConversationId && String(currentConversationId) === String(conversationIdFromUrl) && !isBranchEditing &&
+    selection.status !== 'pending' && selection.status !== 'error')
+  const voiceRun = voice.runs.find(run => run.streamId === streamState.id) ?? voice.runs[0]
+  const inVoicePanel = voice.active && !!streamState.id && voice.runs.some(run => run.streamId === streamState.id && run.segment === voice.segment)
+
+  const voiceRows = useMemo(() => voice.active ? liveVoiceRows(displayMessages, voice.runs, voice.segment, voice.spoken) : noVoiceRows,
+    [voice.active, displayMessages, voice.runs, voice.segment, voice.spoken])
+
   // Keep persisted image-reference notices in the transcript alongside other automated rows.
   const renderableMessages = useMemo(() => {
-    return displayMessages.filter(msg => msg && msg.id != null && !isHiddenCompactionMessage(msg) && !isSuccessfulSubagentNotice(msg))
-  }, [displayMessages])
+    return displayMessages.filter(msg => msg && msg.id != null && !isHiddenCompactionMessage(msg) && !isSuccessfulSubagentNotice(msg) &&
+      !voice.hidden.has(String(msg.id)) && !voiceRows.has(String(msg.id)))
+  }, [displayMessages, voice.hidden, voiceRows])
   // Claude turns keep their mode on the user row; show it like the other providers' mode rows.
   const claudeModeNotices = useMemo(() => claudeModeNoticesByMessageId(displayMessages.filter(Boolean)), [displayMessages])
 
@@ -2287,8 +2305,8 @@ function Chat() {
   )
 
   // Anchored to drawn rows: a footer whose run ends on a hidden row moves to the row before it.
-  const runFootersByAnchor = useMemo(() => placeRunFooters(runFooters, selectedPath, rowMessages.map(m => String(m.id))),
-    [runFooters, selectedPath, rowMessages])
+  const runFootersByAnchor = useMemo(() => placeRunFooters(runFooters.filter(footer => !voice.hidden.has(footer.anchorMessageId) && !voiceRows.has(footer.anchorMessageId)), selectedPath, rowMessages.map(m => String(m.id))),
+    [runFooters, selectedPath, rowMessages, voice.hidden, voiceRows])
   const runBoundarySignature = [...runFootersByAnchor.keys()].join('|')
 
   const messageRenderRows = useMemo<MessageRenderRow[]>(() => {
@@ -2333,11 +2351,13 @@ function Chat() {
     return rows
   }, [rowMessages, renderableMessagesSignature, groupToolReasoningRuns, parsedMessageDataById, hideReasoningBlocks, runBoundarySignature, runFootersByAnchor])
 
+  const transcriptRows = useMemo(() => interleaveVoice(interleaveRunFooters(messageRenderRows, runFootersByAnchor), selectedPath, voice.rows),
+    [messageRenderRows, runFootersByAnchor, selectedPath, voice.rows])
   const messageRowIndexByMessageId = useMemo(() => {
     const rowIndexByMessageId = new Map<string, number>()
 
     let virtualIndex = 0
-    for (const item of interleaveRunFooters(messageRenderRows, runFootersByAnchor)) {
+    for (const item of transcriptRows) {
       if (item.kind === 'transcript') {
         const row = item.row
         if (row.kind === 'message') {
@@ -2350,7 +2370,7 @@ function Chat() {
       virtualIndex++
     }
     return rowIndexByMessageId
-  }, [messageRenderRows, runFootersByAnchor])
+  }, [transcriptRows])
 
   const assistantContainerClassByMessageId = useMemo(() => {
     const classByMessageId = new Map<string, string>()
@@ -2540,10 +2560,10 @@ function Chat() {
   // Suppress the persisted current turn, not the previous turn's branch anchor.
   // New server-owned generations have no live message ID until persistence.
   const isStreamingMessageAlreadyRendered = isStreamMessageAlreadyRendered(streamState, messageRowIndexByMessageId)
-  const showStreamingMessage = !compactionActive && !isStreamingMessageAlreadyRendered && hasStreamingMessageContent
+  const showStreamingMessage = !inVoicePanel && !compactionActive && !isStreamingMessageAlreadyRendered && hasStreamingMessageContent
   const liveAgentEvents = useMemo(() => splitLiveAgentEvents(liveStreamEvents), [liveStreamEvents])
   const trailingAgentRow = messageRenderRows[messageRenderRows.length - 1]
-  const liveAgentGroupId = canAttachLiveAgentGroup({
+  const liveAgentGroupId = !inVoicePanel && canAttachLiveAgentGroup({
     enabled: groupToolReasoningRuns, active: streamLifecycleActive, compacting: compactionActive,
     optimistic: showOptimisticMessage || showOptimisticBranchMessage, trailing: trailingAgentRow,
     anchor: streamState.lastCompletedMessageId ?? streamState.branchAnchorMessageId,
@@ -2578,14 +2598,14 @@ function Chat() {
   // in-flow sibling (see the message list render) so its token-by-token growth never enters
   // virtualizer geometry or the ResizeObserver, and can never drag scrollTop. Only the
   // process-only phase (thinking/tools, no text yet) is kept as a measured virtual row.
-  const showStreamingMessageInVirtualList = (showStandaloneStreamingMessage && !showLiveStreamingTail) || liveExplainSurface === 'virtual'
+  const showStreamingMessageInVirtualList = !inVoicePanel && ((showStandaloneStreamingMessage && !showLiveStreamingTail) || liveExplainSurface === 'virtual')
   const liveRenderItems = useMemo(() => buildStreamRenderItems(visibleLiveEvents), [visibleLiveEvents])
   const trailingStatusGroupKey = useMemo(() => resolveTrailingStatusGroupKey({
     items: liveRenderItems, grouped: groupToolReasoningRuns, standalone: showStandaloneStreamingMessage,
     streamingMessage: showStreamingMessage, attachedGroupId: liveAgentGroupId,
   }), [liveRenderItems, groupToolReasoningRuns, showStandaloneStreamingMessage, showStreamingMessage, liveAgentGroupId])
   const activityIndicatorOwner = resolveActivityIndicatorOwner({
-    visible: showGenerationLoadingAnimation,
+    visible: showGenerationLoadingAnimation && !inVoicePanel,
     placement: streamingThinkingIndicatorPlacement,
     dedicatedStatus: showCompactionStatus || Boolean(backgroundTasksView),
     liveTail: showLiveStreamingTail,
@@ -2627,12 +2647,19 @@ function Chat() {
   }, [rowMessages, parsedMessageDataById])
 
   const virtualRows = useMemo<VirtualRenderRow[]>(() => {
-    const rows: VirtualRenderRow[] = interleaveRunFooters(messageRenderRows, runFootersByAnchor).map(item => {
+    const rows: VirtualRenderRow[] = transcriptRows.map(item => {
+      if (item.kind === 'voice') return { ...item, key: `voice-${item.entry.id}` }
       if (item.kind === 'run_stats') return { ...item, key: `run-stats-${item.statistics.streamId}` }
       const row = item.row
       return { kind: 'message_row', key: row.kind === 'message' ? `message-${row.id}` : `group-${row.id}`, row }
     })
 
+    for (const role of ['user', 'assistant'] as const) {
+      const text = voice.partial[role]
+      if (!text) continue
+      const id = `partial-${role}`
+      rows.push({ kind: 'voice', key: id, entry: { id, kind: role, text, anchor: null, segment: voice.segment } })
+    }
     if (showOptimisticMessage && optimisticMessage) {
       rows.push({
         kind: 'optimistic_message',
@@ -2681,8 +2708,9 @@ function Chat() {
 
     return rows
   }, [
-    messageRenderRows,
-    runFootersByAnchor,
+    transcriptRows,
+    voice.partial,
+    voice.segment,
     showOptimisticMessage,
     optimisticMessage,
     showOptimisticBranchMessage,
@@ -2952,6 +2980,8 @@ function Chat() {
       }
 
       switch (row.kind) {
+        case 'voice':
+          return 48
         case 'run_stats':
           return 36
         case 'message_row':
@@ -4390,6 +4420,13 @@ function Chat() {
     const intent = selection.scroll
     if (!intent || handledSelectionScrollRef.current === intent.requestId) return
     if (intent.mode === 'focus' && intent.focus != null) {
+      const hidden = voice.hidden.get(String(intent.focus))
+      if (hidden?.streamId) {
+        voice.setPreview(voice.runs.find(run => run.streamId === hidden.streamId) ?? hidden)
+        handledSelectionScrollRef.current = intent.requestId
+        dispatch(chatSelectionScrollHandled(intent.requestId))
+        return
+      }
       const index = findMessageRowIndex(intent.focus)
       if (index === -1) return
       userScrolledDuringStreamRef.current = true
@@ -4400,7 +4437,7 @@ function Chat() {
     }
     handledSelectionScrollRef.current = intent.requestId
     dispatch(chatSelectionScrollHandled(intent.requestId))
-  }, [selection.scroll, findMessageRowIndex, scrollToMessageRowIndex, scrollToBottomNow,
+  }, [selection.scroll, voice.hidden, voice.runs, voice.setPreview, findMessageRowIndex, scrollToMessageRowIndex, scrollToBottomNow,
     virtualRows.length, conversationMessages.length, dispatch])
 
   // Helper to check if a message can drive Heimdall's current viewport highlight.
@@ -4654,6 +4691,7 @@ function Chat() {
 
   const modelSwitchScope = JSON.stringify([currentConversationId, modeLineageId, selection.revision, activeBranchEditingMessageId])
   const openaiSelectionScopeRef = useRef<string | null>(null)
+  const voiceLogin = useRef(false)
   const { pending: pendingModelSwitch, request: requestModelSwitch, cancel: cancelModelSwitch, confirm: confirmModelSwitch } =
     useModelSwitchConfirmation(modelSwitchScope, branchModelSelection ? {
       provider: providers.currentProvider, model: selectedModel?.name ?? branchModelSelection.model,
@@ -4713,8 +4751,10 @@ function Chat() {
   }, [])
 
   const handleProviderSelect = useCallback(
-    async (providerName: string) => {
-      if (providerName === providers.currentProvider || claudeBranchLock || (hasSelectedHistory && isClaudeProvider(providerName))) return
+    async (providerName: string, forVoice = false) => {
+      if (!forVoice && (providerName === providers.currentProvider || claudeBranchLock || (hasSelectedHistory && isClaudeProvider(providerName)))) return
+      if (forVoice && isOpenAIAuthenticated()) return
+      voiceLogin.current = forVoice
 
       // Check if OpenAI ChatGPT provider is selected and user is not authenticated
       if (providerName === 'OpenAI (ChatGPT)' && !isOpenAIAuthenticated()) {
@@ -4834,7 +4874,7 @@ function Chat() {
     ready: selection.status !== 'pending' && selection.status !== 'error',
     hasInput: hasLocalInput,
     isRetrigger: !hasLocalInput && displayMessages.length > 0 && displayMessages[displayMessages.length - 1]?.role === 'user' &&
-      !isRunSettingsNotification(displayMessages[displayMessages.length - 1]),
+      !isRunSettingsNotification(displayMessages[displayMessages.length - 1]) && !parseMessageMeta(displayMessages.at(-1)?.meta)?.voiceEntry,
     hasModel: !!selectedModel,
     streamActive: streamState.active,
     compacting: isCurrentBranchCompacting,
@@ -4859,7 +4899,7 @@ function Chat() {
       const lastUserMessage = displayMessages[displayMessages.length - 1]
 
       // Safety check: ensure lastUserMessage exists before accessing properties
-      if (!lastUserMessage || lastUserMessage.role !== 'user' || isRunSettingsNotification(lastUserMessage)) {
+      if (!lastUserMessage || lastUserMessage.role !== 'user' || isRunSettingsNotification(lastUserMessage) || parseMessageMeta(lastUserMessage.meta)?.voiceEntry) {
         console.error('Cannot retrigger: No last user message found in displayMessages')
         return false
       }
@@ -5009,7 +5049,7 @@ function Chat() {
         // Check if this is a retrigger scenario (empty input + last message is user)
         const isRetrigger =
           !hasLocalInput && displayMessages.length > 0 && displayMessages[displayMessages.length - 1]?.role === 'user' &&
-      !isRunSettingsNotification(displayMessages[displayMessages.length - 1])
+      !isRunSettingsNotification(displayMessages[displayMessages.length - 1]) && !parseMessageMeta(displayMessages.at(-1)?.meta)?.voiceEntry
 
         if (isRetrigger) {
           retriggerLastUserMessage(value)
@@ -5184,6 +5224,23 @@ function Chat() {
     ]
   )
 
+  // Spoken work goes through normal admission/queue permissions, never the typed draft or its attachments.
+  React.useLayoutEffect(() => {
+    voice.delegate.current = async (content, id) => {
+      if (!currentConversationId || !voice.available || !voice.active || content.trimStart().startsWith('/')) throw new Error('Voice input unavailable')
+      if (streamState.active && streamState.id) {
+        return dispatch(enqueueUserMessage({ conversationId: currentConversationId, streamId: streamState.id,
+          content, requestId: id, includeGlobalComposerContext: false, accessChoice: queueAccessChoice,
+          userDisplayName: readChatDisplayName(), operationMode })).unwrap()
+      }
+      setPendingViewStream({ streamId: id, conversationId: currentConversationId, selectionRevision: selection.fallbackRevision })
+      return dispatch(sendMessage({ conversationId: currentConversationId, streamId: id, operationId: id, input: { content },
+        parent: selectedPath.at(-1) ?? null, repeatNum: 1, think, reasoningConfig: think ? reasoningConfig : undefined,
+        reasoningLevel: branchReasoningLevel, serviceTier: openAIServiceTier, cwd: ccCwd || undefined, operationMode,
+        selectionRevision: selection.revision, lineageId: modeLineageId, branchPath: selectedPath, includeGlobalComposerContext: false })).unwrap()
+    }
+  })
+
   // Re-enter the latest render after waiting: active stream, selected branch and
   // input may all have changed while the file was being prepared.
   const preparedSendRef = useRef(handlePreparedSend)
@@ -5328,6 +5385,28 @@ function Chat() {
     },
     [currentConversationId, handleChatErrorAction]
   )
+
+  const firstSpoken = voice.rows.find(entry => entry.kind === 'user')
+  async function branchFirstSpoken(content: string) {
+    if (!firstSpoken || firstSpoken.anchor || !currentConversationId || !voice.available) return false
+    if (voice.state !== 'idle') { voice.setError('End the voice call before creating a branch.'); return false }
+    try {
+      if (!transcriptLineageId) {
+        await localApi.post('/voice/preserve-root', { conversationId: currentConversationId, lineageId: null, entryId: firstSpoken.id })
+        if (selectionRevisionRef.current !== selection.revision) return false
+      }
+      const streamId = generateStreamId('primary')
+      setPendingViewStream({ streamId, conversationId: currentConversationId, selectionRevision: selection.fallbackRevision })
+      await dispatch(sendMessage({ conversationId: currentConversationId, streamId, input: { content },
+        isBranch: true, parent: null, branchPath: [], lineageId: null, includeGlobalComposerContext: false,
+        repeatNum: 1, think, reasoningConfig: think ? reasoningConfig : undefined, reasoningLevel: branchReasoningLevel,
+        serviceTier: openAIServiceTier, cwd: ccCwd || undefined, operationMode, selectionRevision: selection.revision })).unwrap()
+      return true
+    } catch {
+      if (selectionRevisionRef.current === selection.revision) voice.setError('Could not branch from the voice message. Reload the conversation and try again.')
+      return false
+    } finally { void refreshConversationSnapshot() }
+  }
 
   const submitMessageAsBranch = useCallback(
     (id: string, newContent: string, _newContentBlocks?: any) => {
@@ -5735,6 +5814,7 @@ function Chat() {
 
   // OpenAI ChatGPT login modal handlers
   const closeOpenaiLoginModal = () => {
+    voiceLogin.current = false
     setOpenaiLoginModalOpen(false)
     setOpenaiAuthFlow(null)
     // setOpenaiCallbackInput('')
@@ -5786,8 +5866,8 @@ function Chat() {
 
       // The server committed the connection; no OAuth credentials cross this boundary.
 
-      // Successfully authenticated, select the provider
-      requestModelSwitch({ provider: 'OpenAI (ChatGPT)', model: null }, () => {
+      // Voice sign-in must never replace the user's chosen execution provider.
+      if (!voiceLogin.current) requestModelSwitch({ provider: 'OpenAI (ChatGPT)', model: null }, () => {
         dispatch(chatSliceActions.branchModelSelected({ provider: 'OpenAI (ChatGPT)', model: null }))
         if (!isBranchEditing) dispatch(chatSliceActions.providerSelected('OpenAI (ChatGPT)'))
       }, openaiSelectionScopeRef.current ?? modelSwitchScope)
@@ -6350,6 +6430,13 @@ function Chat() {
                         const renderRow = virtualRows[virtualRow.index]
                         if (!renderRow) return null
 
+                        if (renderRow.kind === 'voice') {
+                          return <VirtualizedRowContainer key={renderRow.key} id={renderRow.key}
+                            index={virtualRow.index} start={virtualRow.start} measureElement={virtualizer.measureElement}>
+                            <VoiceRow entry={renderRow.entry} branch={renderRow.entry === firstSpoken && !firstSpoken.anchor && voice.available && !compactionActive
+                              ? branchFirstSpoken : undefined} />
+                          </VirtualizedRowContainer>
+                        }
                         if (renderRow.kind === 'run_stats') {
                           return (
                             <VirtualizedRowContainer key={renderRow.key} id={renderRow.key}
@@ -6873,6 +6960,7 @@ function Chat() {
                   onCancel={() => dispatch(cancelPlanClarification(planClarificationRequest.streamId))}
                 />
               )}
+              <VoiceStatus voice={voice} />
               {/* Keep the branch summary visible even when compact mode moves other panels into Activity. */}
               {selection.status !== 'pending' && selection.status !== 'error' && currentConversationId != null &&
                 String(currentConversationId) === String(conversationIdFromUrl) && transcriptLineageId && (
@@ -6881,6 +6969,8 @@ function Chat() {
                     conversationId={String(currentConversationId)}
                     lineageId={transcriptLineageId}
                     parentActive={streamLifecycleActive}
+                    orchestrator={voiceRun ? { label: `Orchestrator · ${voiceRun.text}${streamState.active && voiceRun.streamId === streamState.id ? ' · Running' : ''}`,
+                      open: () => voice.setPreview(voiceRun) } : undefined}
                     tipId={selectedPath.at(-1)}
                     onOpenTranscript={openSubagentTranscript}
                     theme={customThemeEnabled ? customTheme : undefined}
@@ -7641,6 +7731,8 @@ function Chat() {
                       {compactComposer ? <ListPlus size={24} aria-hidden='true' /> : queueSubmitting ? 'Queueing…' : 'Queue'}
                     </button>
                   )}
+                  <VoiceControl voice={voice} login={() => void handleProviderSelect('OpenAI (ChatGPT)', true)}
+                    start={() => voice.start(branchModelSelection?.provider ?? providers.currentProvider, selectedModel?.id ?? '')} />
                   {!currentConversationId ? (
                     <span className='text-xs text-neutral-400 dark:text-neutral-500 px-2'>Creating...</span>
                   ) : showGenerationLoadingAnimation ? (
@@ -7915,7 +8007,7 @@ function Chat() {
         </>
       )}
 
-      <SettingsPane open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsPane open={settingsOpen} onClose={() => setSettingsOpen(false)} voice={voice} />
       {/* Centered custom delete confirmation modal */}
       <DeleteConfirmModal
         isOpen={Boolean(pendingDeleteId && confirmDel)}
@@ -7933,7 +8025,11 @@ function Chat() {
       <ToolJobsModal isOpen={jobsModalOpen} onClose={() => setJobsModalOpen(false)} />
       <SubagentTranscriptModal
         toolCallId={subagentTranscriptToolCallId}
-        onClose={() => setSubagentTranscriptToolCallId(null)}
+        orchestrator={voice.preview && !subagentTranscriptToolCallId ? {
+          active: streamState.active && voice.runs.some(run => run.streamId === streamState.id),
+          content: <VoiceAgentPreview voice={voice} messages={displayMessages} grouped={groupToolReasoningRuns} />,
+        } : undefined}
+        onClose={() => { voice.setPreview(null); setSubagentTranscriptToolCallId(null) }}
       />
 
       {/* OpenAI ChatGPT Login Modal */}
@@ -7952,7 +8048,7 @@ function Chat() {
               Sign in to OpenAI
             </h3>
             <p className='text-[14px] mb-4' style={{ color: authModalBodyTextColor }}>
-              Use your ChatGPT Plus or Pro subscription to access GPT-4o and GPT-5 models locally.
+              {voiceLogin.current ? 'Sign in, then press the microphone to start voice.' : 'Use your ChatGPT Plus or Pro subscription to access GPT-4o and GPT-5 models locally.'}
             </p>
 
             {isOpenAIAuthenticated() ? (
@@ -7983,7 +8079,7 @@ function Chat() {
                     variant='outline2'
                     className='bg-emerald-600 hover:bg-emerald-700 border-emerald-700 text-white active:scale-90'
                     onClick={() => {
-                      requestModelSwitch({ provider: 'OpenAI (ChatGPT)', model: null }, () => {
+                      if (!voiceLogin.current) requestModelSwitch({ provider: 'OpenAI (ChatGPT)', model: null }, () => {
                         dispatch(chatSliceActions.branchModelSelected({ provider: 'OpenAI (ChatGPT)', model: null }))
                         if (!isBranchEditing) dispatch(chatSliceActions.providerSelected('OpenAI (ChatGPT)'))
                       }, openaiSelectionScopeRef.current ?? modelSwitchScope)

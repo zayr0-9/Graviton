@@ -44,6 +44,8 @@ export interface ProviderGenerateInput {
   accessToken?: string | null
   accountId?: string | null
   tools?: ProviderToolDefinition[]
+  /** Isolated summary requests must not advertise provider-managed tools either. */
+  disableHostedTools?: boolean
   think?: boolean
   temperature?: number
   /** Effective context-window limit for this generation. Used by ChatGPT diagnostics and loop compaction. */

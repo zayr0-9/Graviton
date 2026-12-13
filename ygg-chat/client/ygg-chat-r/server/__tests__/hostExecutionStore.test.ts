@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const data = vi.hoisted(() => new Map<string, unknown>())
 vi.mock('../headlessServer/config/settingsStore.js', () => ({ getSettingsStore: () => ({ get: (key: string) => data.get(key), set: (key: string, value: unknown) => data.set(key, structuredClone(value)) }) }))
 import { importHostExecutionPreferences, readHostExecutionPreferences, saveHostExecutionPreferences } from '../hostExecutionStore.js'
+import { resolveInferenceToolsByName } from '../headlessServer/index.js'
 beforeEach(() => data.clear())
 describe('host execution preferences', () => {
   it('imports only stored values once and never includes full access', () => {
@@ -92,6 +93,27 @@ it('migrates default child tools without opting into spending or Claude edits, p
   expect(next.values.subagent).toMatchObject({ defaultModel: 'saved', enabledTools: ['glob'], selectionMode: 'model_managed', allowClaudeAgent: true })
   expect(() => saveHostExecutionPreferences(request)).toThrow('changed')
   expect(() => saveHostExecutionPreferences({ ...request, expectedRevision: next.revision, patch: { subagent: { allowClaudeAgent: 'true' } as any } })).toThrow('Invalid')
+})
+
+it('uses live host tools in Model managed and restores the manual list when switching back', () => {
+  const initial = readHostExecutionPreferences()
+  const saved = saveHostExecutionPreferences({ ...initial, expectedRevision: initial.revision, patch: {
+    tools: { read_file: true, edit_file: true, repl: true, multi_call: true, bash: false },
+    subagent: { ...initial.values.subagent, selectionMode: 'model_managed', enabledTools: ['read_file'] },
+  } })
+  const names = ['read_file', 'edit_file', 'repl', 'multi_call', 'bash', 'subagent_manager']
+  const eligible = resolveInferenceToolsByName(names).resolvedNames
+  expect(eligible.sort()).toEqual(['edit_file', 'multi_call', 'read_file', 'repl'])
+  expect(resolveInferenceToolsByName(undefined).resolvedNames).toEqual(expect.arrayContaining(eligible))
+  expect(resolveInferenceToolsByName([]).resolvedNames).toEqual([])
+  const manual = saveHostExecutionPreferences({ ...saved, expectedRevision: saved.revision, patch: {
+    subagent: { ...saved.values.subagent, selectionMode: 'user_managed' },
+  } })
+  expect(resolveInferenceToolsByName(names).resolvedNames).toEqual(['read_file'])
+  saveHostExecutionPreferences({ ...manual, expectedRevision: manual.revision, patch: {
+    subagent: { ...manual.values.subagent, selectionMode: 'model_managed', orchestratorEnabled: false },
+  } })
+  expect(resolveInferenceToolsByName(undefined).resolvedNames).toEqual([])
 })
 
 it('validates and persists delegation exclusions without erasing them on older partial updates', () => {

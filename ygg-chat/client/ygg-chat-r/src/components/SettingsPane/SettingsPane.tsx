@@ -83,6 +83,7 @@ import { SendButtonAnimationSettings } from './SendButtonAnimationSettings'
 import { CharacterMeterSettings } from './CharacterMeterSettings'
 import { FastModeAnimationSettings } from './FastModeAnimationSettings'
 import { SystemNotificationSettings } from './SystemNotificationSettings'
+import { VoiceDeviceSettings, type VoiceSettingsSession } from './VoiceDeviceSettings'
 import { useSettingsSectionThemeColors } from './settingsSectionTheme'
 import { ToolsSettings } from './ToolsSettings'
 import { HookGenerationSettings } from './HookGenerationSettings'
@@ -91,6 +92,7 @@ import { ClaudeMcpSettings } from './ClaudeMcpSettings'
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal'
 
 type SettingsPaneProps = {
+  voice: VoiceSettingsSession
   open: boolean
   onClose: () => void
 }
@@ -288,7 +290,7 @@ function DisplayNameSettings({ descriptionStyle }: { descriptionStyle?: React.CS
   )
 }
 
-export const SettingsPane: React.FC<SettingsPaneProps> = ({ open, onClose }) => {
+export const SettingsPane: React.FC<SettingsPaneProps> = ({ open, onClose, voice }) => {
   const dispatch = useAppDispatch()
   const queryClient = useQueryClient()
   const systemPrompt = useAppSelector(state => state.conversations.systemPrompt ?? '')
@@ -1552,6 +1554,7 @@ ${block}`
             />
 
             <DisplayNameSettings descriptionStyle={settingsSectionTitleStyle} />
+            <VoiceDeviceSettings voice={voice} colors={savedCustomThemesColors} />
 
             {/* System Prompt and Context Collapsible Section */}
             <div className='space-y-2'>

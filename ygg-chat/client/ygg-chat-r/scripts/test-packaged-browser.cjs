@@ -4,7 +4,7 @@ const path = require('node:path')
 if (!process.versions.electron) {
   const { spawnSync } = require('node:child_process')
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_OPTIONS
-  const result = spawnSync(require('electron'), [__filename], { env, stdio: 'inherit' })
+  const result = spawnSync(require('electron'), [__filename, ...process.argv.slice(2)], { env, stdio: 'inherit' })
   process.exit(result.status ?? 1)
 } else {
   const fs = require('node:fs')
@@ -12,8 +12,21 @@ if (!process.versions.electron) {
   const { build } = require('esbuild')
   const os = require('node:os')
   ;(async () => {
-    const archive = path.join(__dirname, '../release/mac-arm64/Graviton.app/Contents/Resources/app.asar')
-    if (!fs.existsSync(archive)) throw new Error('Package the unsigned --dir app first')
+    const app = process.argv[2] ? path.resolve(process.argv[2]) : path.join(__dirname, '../release/mac-arm64/Graviton.app')
+    const archive = path.join(app, 'Contents/Resources/app.asar')
+    if (!fs.existsSync(archive)) throw new Error('Package the --dir app first')
+    if (process.platform === 'darwin') {
+      const { execFileSync } = require('node:child_process')
+      const frameworks = path.join(app, 'Contents/Frameworks')
+      const helpers = fs.readdirSync(frameworks).filter(name => name.endsWith('.app')).map(name => path.join(frameworks, name))
+      if (!helpers.length) throw new Error('Missing Electron helpers')
+      for (const bundle of [app, ...helpers]) {
+        const xml = execFileSync('codesign', ['-d', '--entitlements', ':-', bundle], { stdio: ['ignore', 'pipe', 'pipe'] })
+        const entitlements = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', '-'], { input: xml, encoding: 'utf8' }))
+        if (entitlements['com.apple.security.device.audio-input'] !== true) throw new Error(`Missing audio-input on ${path.basename(bundle)}`)
+      }
+      console.log(`PASS microphone entitlement on Graviton and ${helpers.length} helpers`)
+    }
     // Parse actual packaged entrypoints too; asset/PTY tests alone never load main.
     const { assertNodeSyntax } = await import('./node-esm.mjs')
     for (const name of ['main.mjs', 'preload.mjs', 'toolRuntimeUtility.mjs', 'localAnalyticsWorker.mjs']) {
