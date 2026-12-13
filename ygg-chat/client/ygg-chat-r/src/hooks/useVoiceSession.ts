@@ -15,12 +15,14 @@ export function useVoiceSession(scope: VoiceScope, path: readonly string[], avai
   const [state, setState] = useState<State>('idle')
   const [error, setError] = useState('')
   const [microphone, setMicrophone] = useState<VoiceInput | null>(null)
+  const [muted, setMuted] = useState(false)
   const [playbackBlocked, setPlaybackBlocked] = useState(false)
   const [feedback, setFeedback] = useState<VoiceFeedback>('')
   const [history, setHistory] = useState({ key, entries: empty })
   const [partial, setPartial] = useState({ user: '', assistant: '' })
   const [segment, setSegment] = useState('')
   const [preview, setPreview] = useState<VoiceEntry | null>(null)
+  const [spoken, setSpoken] = useState<ReadonlySet<string>>(new Set())
   const call = useRef<VoiceCall | null>(null)
   const current = useRef(scope)
   const delegate = useRef<(text: string, id: string) => Promise<unknown>>(async () => {})
@@ -74,6 +76,7 @@ export function useVoiceSession(scope: VoiceScope, path: readonly string[], avai
         case 'entry': setHistory(old => ({ key: owner, entries: [...old.entries, event.entry] })); break
         case 'partial': setPartial(old => ({ ...old, [event.role]: event.text })); break
         case 'delegate':
+          setSpoken(old => new Set(old).add(event.text))
           void delegate.current(event.text, event.id).catch(() => {
             if (call.current === live) {
               live.unconfirmed(event.id)
@@ -83,7 +86,8 @@ export function useVoiceSession(scope: VoiceScope, path: readonly string[], avai
           break
         case 'closed':
           call.current = null
-          setState('idle'); setPartial({ user: '', assistant: '' }); setSegment('')
+          setMuted(false)
+          setState('idle'); setPartial({ user: '', assistant: '' }); setSegment(''); setSpoken(new Set())
           if (event.error) setError(event.error)
           break
       }
@@ -108,7 +112,8 @@ export function useVoiceSession(scope: VoiceScope, path: readonly string[], avai
     return { hidden, runs: [...runs.values()].reverse(), rows }
   }, [entries, path])
   return { state, active, start, stop: () => call.current?.end(), error, setError, segment, ...projection,
+    muted, toggleMute: () => { if (call.current) setMuted(call.current.toggleMute()) },
     playbackBlocked, resumeAudio: () => void call.current?.playReply(),
     microphone, feedback, changeDevice: async (kind: VoiceDevice, id: string) => { await call.current?.changeDevice(kind, id) },
-    partial, delegate, preview, setPreview, available }
+    partial, delegate, preview, setPreview, available, spoken }
 }

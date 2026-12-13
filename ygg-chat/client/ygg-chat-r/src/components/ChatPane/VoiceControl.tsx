@@ -1,4 +1,4 @@
-import { ArrowRightLeft, AudioLines, GitBranch, LoaderCircle, Mic, PhoneOff, X } from 'lucide-react'
+import { ArrowRightLeft, AudioLines, GitBranch, LoaderCircle, Mic, MicOff, PhoneOff, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { VoiceEntry } from '../../../../../shared/voice'
@@ -17,6 +17,10 @@ export function VoiceControl({ voice, start, login }: {
   const [signedOut, setSignedOut] = useState(false)
   const busy = voice.state !== 'idle'
   const label = voice.state === 'preparing' ? 'Cancel voice setup' : busy ? 'End voice call' : 'Start voice call'
+  const muteLabel = voice.muted ? 'Unmute microphone' : 'Mute microphone'
+  const buttonClass = 'flex size-9 shrink-0 items-center justify-center rounded-full text-neutral-800 hover:bg-black/10 focus-visible:outline focus-visible:outline-2 disabled:opacity-40 dark:text-neutral-100 dark:hover:bg-white/15'
+  const buttonStyle = (active: boolean) => ({ color: color(active ? 'composerToggleActiveText' : 'toolJobsPrimaryText'),
+    backgroundColor: active ? color('composerToggleActiveBg') : undefined })
   const click = () => {
     if (busy) { voice.stop(); return }
     const unavailable = microphoneUnavailable()
@@ -30,10 +34,12 @@ export function VoiceControl({ voice, start, login }: {
     } else start()
   }
   return <>
+    {voice.active && <button type='button' title={muteLabel} aria-label={muteLabel}
+      className={buttonClass} style={buttonStyle(voice.muted)} onClick={voice.toggleMute}>
+      {voice.muted ? <MicOff size={18} /> : <Mic size={18} />}
+    </button>}
     <button type='button' title={label} aria-label={label} aria-pressed={busy} disabled={!voice.available && !busy}
-      className='flex size-9 shrink-0 items-center justify-center rounded-full text-neutral-800 hover:bg-black/10 focus-visible:outline focus-visible:outline-2 disabled:opacity-40 dark:text-neutral-100 dark:hover:bg-white/15'
-      style={{ color: color(busy ? 'composerToggleActiveText' : 'toolJobsPrimaryText'), backgroundColor: busy ? color('composerToggleActiveBg') : undefined }}
-      onClick={click}>
+      className={buttonClass} style={buttonStyle(busy)} onClick={click}>
       {voice.state === 'live' ? <PhoneOff size={18} /> : busy ? <LoaderCircle className='motion-safe:animate-spin' size={18} /> : <Mic size={19} />}
     </button>
     {createPortal(<dialog ref={dialog} aria-labelledby='voice-consent-title' className='m-auto w-[min(26rem,90vw)] rounded-2xl bg-white p-5 text-neutral-900 shadow-xl backdrop:bg-black/50 dark:bg-neutral-900 dark:text-white'
@@ -67,7 +73,10 @@ export function VoiceStatus({ voice }: { voice: ReturnType<typeof useVoiceSessio
   return <div className='mx-3 flex min-h-7 items-center gap-2 text-sm text-neutral-800 dark:text-neutral-100' style={{ color: color('toolJobsPrimaryText') }}>
     {voice.playbackBlocked ? <button type='button' className='min-h-11 rounded-xl bg-black/10 px-3 font-medium dark:bg-white/15'
       style={secondaryStyle}
-      onClick={voice.resumeAudio}>Tap to enable audio and mic</button> : voice.microphone ? <VoiceInputMeter input={voice.microphone} feedback={voice.feedback} /> : <AudioLines size={16} className='shrink-0' />}
+      onClick={voice.resumeAudio}>{voice.muted ? 'Tap to enable audio' : 'Tap to enable audio and mic'}</button>
+      : voice.muted ? <MicOff size={16} className='shrink-0' aria-hidden='true' />
+      : voice.microphone ? <VoiceInputMeter input={voice.microphone} feedback={voice.feedback} /> : <AudioLines size={16} className='shrink-0' />}
+    {voice.muted && <span role='status'>Microphone muted</span>}
     <span role='status' className={voice.microphone && !voice.error ? 'sr-only' : undefined}>{voice.error || text}</span>
     {voice.error && <button type='button' aria-label='Dismiss voice error' onClick={() => voice.setError('')}><X size={16} /></button>}
   </div>

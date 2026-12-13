@@ -17,6 +17,7 @@ export class VoiceCall {
   private unsubscribe?: () => void
   private sender?: RTCRtpSender
   private connected = false
+  private muted = false
   private playbackAttempt = 0
   private playbackTimer?: ReturnType<typeof setTimeout>
   private outputReady = false
@@ -30,6 +31,17 @@ export class VoiceCall {
     private readonly feedback: (status: VoiceFeedback) => void = () => {},
     private readonly playbackBlocked: (blocked: boolean) => void = () => {}) {}
 
+  // A reconnect, playback retry or device swap must never undo the user's mute.
+  private syncMic() {
+    this.mic?.setEnabled(this.connected && this.outputReady && !this.muted)
+  }
+
+  toggleMute() {
+    this.muted = !this.muted
+    this.syncMic()
+    return this.muted
+  }
+
   // Mobile browsers can require a second tap after asynchronous negotiation.
   // Don't transmit speech into a call that the user cannot hear.
   private pauseForPlayback() {
@@ -37,7 +49,7 @@ export class VoiceCall {
     this.playbackAttempt++
     clearTimeout(this.playbackTimer)
     this.outputReady = false
-    this.mic?.setEnabled(false)
+    this.syncMic()
     this.playbackBlocked(true)
   }
 
@@ -54,7 +66,7 @@ export class VoiceCall {
       await this.audio.play()
       if (!this.connected || attempt !== this.playbackAttempt) return
       this.outputReady = true
-      this.mic?.setEnabled(true)
+      this.syncMic()
       this.playbackBlocked(false)
     } catch (error) {
       if (!this.connected || attempt !== this.playbackAttempt) return
@@ -72,7 +84,7 @@ export class VoiceCall {
     this.unsubscribe = mic.subscribe((level, cut) => {
       if (!mic.mic.muted) this.monitor?.level(level, performance.now(), cut)
     })
-    mic.setEnabled(this.connected && this.outputReady)
+    this.syncMic()
     if (this.connected) this.showMic(mic)
   }
 
@@ -86,7 +98,7 @@ export class VoiceCall {
     this.playbackAttempt++
     clearTimeout(this.playbackTimer)
     this.outputReady = false
-    this.mic?.setEnabled(false)
+    this.syncMic()
     this.audio.muted = !connected
     this.playbackBlocked(false)
     this.showMic(connected ? this.mic : null)

@@ -89,7 +89,7 @@ async function exercise(id, clips, mode, branch) {
     return false
   }
   try {
-    const plans = { handoff: [[0]], fan: [[0, 1, 2, 0]], interrupt: [[3, 1, 2]], sustained: [[4, 5, 2]], normal: [[0, 1, 2], [1, 0]], noisy: [[0, 1, 2]], quiet: [[0, 1, 2]], pause: [[0, 6, 1]], mixed: [[0, 1, 2]] }
+    const plans = { handoff: [[0]], routing: [[0, 1, 2]], fan: [[0, 1, 2, 0]], interrupt: [[3, 1, 2]], sustained: [[4, 5, 2]], normal: [[0, 1, 2], [1, 0]], noisy: [[0, 1, 2]], quiet: [[0, 1, 2]], pause: [[0, 6, 1]], mixed: [[0, 1, 2]] }
     for (const plan of plans[mode]) {
       source = context.createMediaStreamDestination()
       const silent = context.createConstantSource(); silent.offset.value = 0; silent.connect(source); silent.start()
@@ -125,7 +125,7 @@ async function exercise(id, clips, mode, branch) {
         await sleep(750)
         for (const index of plan) {
           if (index === 5) await sleep(4500)
-          const before = await stats(), user = updates.user ?? 0, assistant = updates.assistant ?? 0
+          const before = await stats(), user = updates.user ?? 0, assistant = updates.assistant ?? 0, sent = updates.delegate ?? 0
           const started = elapsed()
           const clip = context.createBufferSource(); clip.buffer = buffers[index]
           const gain = context.createGain()
@@ -137,16 +137,18 @@ async function exercise(id, clips, mode, branch) {
           const answered = await waitFor(async () => {
             const s = await stats()
             if (mode === 'handoff') return updates.delegate === 1 && updates.user === 1 && updates.assistant >= 1 && s.energy > before.energy + 0.00003
+            // Conversation needs a spoken reply. Work needs the host's delegated request.
+            if (mode === 'routing') return (updates.user ?? 0) > user && (updates.assistant ?? 0) > assistant && s.energy > before.energy + 0.00003 && (index < 2 || (updates.delegate ?? 0) > sent)
             const correct = index === 4 || index === 6 || session.answers.at(-1) === (index === 5 ? 0 : index)
             return s.energy > before.energy + 0.00003 && (overlap || ((updates.user ?? 0) > user && (updates.assistant ?? 0) > assistant && correct))
-          }, mode === 'handoff' ? 17000 : index === 4 ? 32000 : index === 6 ? 16000 : 10500)
+          }, mode === 'handoff' || mode === 'routing' ? 17000 : index === 4 ? 32000 : index === 6 ? 16000 : 10500)
           const after = await stats()
           session.turns.push({ index, answered, elapsed: elapsed() - started, sent: after.sent - before.sent,
             mic: +(after.sourceEnergy - before.sourceEnergy).toFixed(5), packets: after.packets - before.packets,
             reply: +(after.energy - before.energy).toFixed(5), playing: !audio.paused && !audio.muted,
-            user: (updates.user ?? 0) - user, assistant: (updates.assistant ?? 0) - assistant })
+            user: (updates.user ?? 0) - user, assistant: (updates.assistant ?? 0) - assistant, delegated: (updates.delegate ?? 0) - sent })
           if (closed) break
-          await sleep(overlap ? 400 : 1100)
+          await sleep(overlap ? 400 : mode === 'routing' ? 4000 : 1100)
         }
       } finally { call.end(); silent.stop(); await sleep(800) }
       if (session.error || session.turns.some(t => !t.answered)) break
@@ -163,8 +165,9 @@ app.whenReady().then(async () => {
     'What animal says meow? Please answer in one word.', 'Please count slowly from one to twenty, out loud.',
     'Can you tell me a short story about a penguin visiting a forest? About fifty words, please.',
     'And what color is the sky on a clear day?', 'So, the two things I wanted you to consider are, first of all, um...']
-  const mode = ['handoff', 'fan', 'interrupt', 'sustained', 'noisy', 'quiet', 'pause', 'mixed'].find(name => process.argv.includes('--' + name)) || 'normal'
-  const clips = (mode === 'handoff' ? ['Can you please update the microphone cutoff slider to use a default of minus forty decibels and run the tests now?'] : mode === 'pause' ? prompts : prompts.slice(0, mode === 'sustained' ? 6 : mode === 'interrupt' ? 4 : 3)).map(speech)
+  const mode = ['handoff', 'routing', 'fan', 'interrupt', 'sustained', 'noisy', 'quiet', 'pause', 'mixed'].find(name => process.argv.includes('--' + name)) || 'normal'
+  const work = 'Can you please update the microphone cutoff slider to use a default of minus forty decibels and run the tests now?'
+  const clips = (mode === 'handoff' ? [work] : mode === 'routing' ? ['Well, are the code changes that I requested being made?', 'Can I pause for a second while I think about this?', work] : mode === 'pause' ? prompts : prompts.slice(0, mode === 'sustained' ? 6 : mode === 'interrupt' ? 4 : 3)).map(speech)
   const client = await build({ stdin: { contents: `import { VoiceCall } from './src/features/chats/voiceCall.ts'; window.VoiceCall = VoiceCall`, resolveDir: path.join(__dirname, '..') },
     plugins: [{ name: 'same-origin-voice', setup(builder) {
       builder.onResolve({ filter: /worklet\.js\?raw$/ }, args => ({ path: path.resolve(args.resolveDir, args.path.split('?')[0]), namespace: 'worklet' }))
@@ -187,7 +190,7 @@ app.whenReady().then(async () => {
   if (scratch.id !== id || scratch.title !== title) throw new Error('Could not confirm empty test conversation')
   created = true
   const branch = { lineageId: null, anchor: null }
-  if (mode === 'handoff') {
+  if (mode === 'handoff' || mode === 'routing') {
     for (const [role, content] of [['user', 'Please implement a microphone cutoff for the desktop client.'],
       ['assistant', 'Added the slider and branch button. The build passed. No git operations have been performed.']]) {
       const row = await host('app/messages', 'POST', { conversation_id: id, parent_id: branch.anchor, role, content })
@@ -200,6 +203,17 @@ app.whenReady().then(async () => {
     if (!branch.lineageId) throw new Error('Missing fixture lineage')
   }
   const results = await window.webContents.executeJavaScript(`(${exercise.toString()})('${id}', ${JSON.stringify(clips)}, '${mode}', ${JSON.stringify(branch)})`, true)
+  if (mode === 'routing') {
+    // Counts only. A late delegation for a conversational turn still fails the total.
+    const [session] = results
+    console.log(JSON.stringify({ turns: session?.turns.map(t => ({ answered: t.answered, delegated: t.delegated, ms: t.elapsed })), delegated: session?.events.delegate ?? 0,
+      handoffRows: session?.events.handoff ?? 0, providerDelegations: session?.wire['delegation.created'] ?? 0 }))
+    if (results.length !== 1 || session.error || session.turns.length !== 3 || session.turns.some(t => !t.answered) || session.events.delegate !== 1 || session.turns[2].delegated !== 1) {
+      throw new Error('Conversation reached the agent, or the work request did not')
+    }
+    console.log('PASS status and pause questions stayed in voice, one work request delegated, not executed')
+    return
+  }
   if (mode === 'handoff') {
     console.log(JSON.stringify(results.map(s => ({ timeline: s.timeline, events: s.events, wire: s.wire }))))
     if (results.length !== 1 || results[0].error || !results[0].turns[0]?.answered || results[0].events.user !== 1 || results[0].events.delegate !== 1) throw new Error('Missing finalized handoff')

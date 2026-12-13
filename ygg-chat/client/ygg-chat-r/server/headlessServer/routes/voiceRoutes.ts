@@ -6,6 +6,7 @@ import { readHostExecutionPreferences } from '../../hostExecutionStore.js'
 import { isClaudeProvider } from '../../../../../shared/claudeProvider.js'
 import type { ProviderModelRegistry } from '../../providerModelRegistry.js'
 import { VoiceError } from '../services/liveVoice.js'
+import { VOICE_ROUTING_MODEL } from '../services/voiceContext.js'
 import type { ProviderRouter } from '../services/providerRouter.js'
 import type { VoiceSessions } from '../services/voiceSession.js'
 
@@ -52,7 +53,8 @@ export function registerVoiceRoutes(app: Express, sessions: VoiceSessions, route
       const call = sessions.start(input)
       res.on('close', () => { if (!res.writableEnded) call.stop() })
       try {
-        const answer = await call.prepare(input, router)
+        const fallback = (await models.read()).providers.openaichatgpt.defaultModel
+        const answer = await call.prepare(input, router, [VOICE_ROUTING_MODEL, fallback])
         res.set('Cache-Control', 'no-store').json({ answer })
       } catch (error) { call.stop(); throw error }
     } catch (error) {

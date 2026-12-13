@@ -1,26 +1,37 @@
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useAppSelector } from '../../hooks/redux'
 import type { useVoiceSession } from '../../hooks/useVoiceSession'
 import type { Message } from '../../features/chats/chatTypes'
-import { messageRunAttribution } from '../../features/chats/runStatistics'
+import { orchestratorRows } from '../../features/chats/voiceRows'
 import { AgentRunPreview } from '../RunningAgentsFloatingButton/AgentRunPreview'
 import { AgentTranscriptRows } from '../RunningAgentsFloatingButton/AgentTranscriptRows'
 
 export function VoiceAgentPreview({ voice, messages, grouped }: {
   voice: ReturnType<typeof useVoiceSession>; messages: Message[]; grouped: boolean
 }) {
-  const streamId = voice.preview?.streamId ?? ''
-  const preview = useAppSelector(state => state.agentRunPreviews.byStreamId[streamId])
-  const currentLineage = useAppSelector(state => state.chat.conversation.currentLineageId)
-  const owned = preview && currentLineage && currentLineage === preview.stream.lineage.lineageId
-  const persisted = messages.filter(row => row && (voice.hidden.get(String(row.id))?.streamId === streamId || messageRunAttribution(row)?.streamId === streamId))
+  const liveId = useAppSelector(state => {
+    const lineage = state.chat.conversation.currentLineageId
+    return voice.runs.find(run => {
+      const preview = run.streamId ? state.agentRunPreviews.byStreamId[run.streamId] : undefined
+      return preview?.stream.active && !!lineage && preview.stream.lineage.lineageId === lineage
+    })?.streamId ?? ''
+  })
+  // A resumed live view can already hold a row saved by an earlier run. Draw it once.
+  const liveRows = useAppSelector(state => (liveId && state.agentRunPreviews.byStreamId[liveId]?.entries.map(entry => entry.message?.id ?? '').join('\n')) || '')
+  const earlier = useMemo(() => {
+    const shown = new Set(liveRows.split('\n'))
+    return orchestratorRows(voice.hidden, voice.runs, messages, liveId).filter(row => !shown.has(row.key))
+  }, [voice.hidden, voice.runs, messages, liveId, liveRows])
+  const end = useRef<HTMLDivElement>(null)
+  // A long history opens at its newest turn, like the live view.
+  useLayoutEffect(() => {
+    const scroller = end.current?.closest('[role="region"]')
+    if (scroller) scroller.scrollTop = scroller.scrollHeight
+  }, [earlier.length, liveId])
+  if (liveId) return <AgentRunPreview streamId={liveId} grouped={grouped} isStreaming leading={earlier} />
+  if (!earlier.length) return <p className='p-3 text-sm'>Waiting for agent output…</p>
   return <>
-    {voice.runs.length > 1 && <select className='mb-3 w-full rounded-lg bg-transparent p-2' aria-label='Orchestrator run' value={streamId}
-      onChange={e => voice.setPreview(voice.runs.find(run => run.streamId === e.target.value) ?? null)}>
-      {voice.runs.map((run, i) => <option key={run.id} value={run.streamId}>{run.text} · Run {voice.runs.length - i}</option>)}
-    </select>}
-    {owned ? <AgentRunPreview streamId={streamId} grouped={grouped} isStreaming={preview.stream.active} /> :
-      persisted.length ? <AgentTranscriptRows grouped={grouped} idPrefix={`voice-${streamId}`} rows={persisted.map(row => ({
-        key: row.id, role: row.role, content: row.content ?? '', blocks: Array.isArray(row.content_blocks) ? row.content_blocks : [],
-      }))} /> : <p className='p-3 text-sm'>Waiting for agent output…</p>}
+    <AgentTranscriptRows grouped={grouped} idPrefix='voice-orchestrator' rows={earlier} />
+    <div ref={end} />
   </>
 }

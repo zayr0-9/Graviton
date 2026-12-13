@@ -2,7 +2,7 @@ import { selectHostFolder } from '../platform/hostPathPicker'
 import { newClientId } from '../helpers/clientId'
 import { useVoiceSession } from '../hooks/useVoiceSession'
 import { VoiceControl, VoiceRow, VoiceStatus } from '../components/ChatPane/VoiceControl'
-import { interleaveVoice } from '../features/chats/voiceRows'
+import { interleaveVoice, liveVoiceRows } from '../features/chats/voiceRows'
 import { VoiceAgentPreview } from '../components/ChatPane/VoiceAgentPreview'
 import type { VoiceEntry } from '../../../../shared/voice'
 import { isBrowserClient, isHostClient, isNativeShell, supportsBranchSnapshots } from '../platform/clientCapabilities'
@@ -911,6 +911,8 @@ const drawsWithoutReasoning = (msg: Message, parsed: ParsedMessageData, layout: 
   })
 }
 
+
+const noVoiceRows: ReadonlySet<string> = new Set()
 
 function Chat() {
   const dispatch = useAppDispatch()
@@ -2196,10 +2198,14 @@ function Chat() {
   const voiceRun = voice.runs.find(run => run.streamId === streamState.id) ?? voice.runs[0]
   const inVoicePanel = voice.active && !!streamState.id && voice.runs.some(run => run.streamId === streamState.id && run.segment === voice.segment)
 
+  const voiceRows = useMemo(() => voice.active ? liveVoiceRows(displayMessages, voice.runs, voice.segment, voice.spoken) : noVoiceRows,
+    [voice.active, displayMessages, voice.runs, voice.segment, voice.spoken])
+
   // Keep persisted image-reference notices in the transcript alongside other automated rows.
   const renderableMessages = useMemo(() => {
-    return displayMessages.filter(msg => msg && msg.id != null && !isHiddenCompactionMessage(msg) && !isSuccessfulSubagentNotice(msg) && !voice.hidden.has(String(msg.id)))
-  }, [displayMessages, voice.hidden])
+    return displayMessages.filter(msg => msg && msg.id != null && !isHiddenCompactionMessage(msg) && !isSuccessfulSubagentNotice(msg) &&
+      !voice.hidden.has(String(msg.id)) && !voiceRows.has(String(msg.id)))
+  }, [displayMessages, voice.hidden, voiceRows])
   // Claude turns keep their mode on the user row; show it like the other providers' mode rows.
   const claudeModeNotices = useMemo(() => claudeModeNoticesByMessageId(displayMessages.filter(Boolean)), [displayMessages])
 
@@ -2299,8 +2305,8 @@ function Chat() {
   )
 
   // Anchored to drawn rows: a footer whose run ends on a hidden row moves to the row before it.
-  const runFootersByAnchor = useMemo(() => placeRunFooters(runFooters.filter(footer => !voice.hidden.has(footer.anchorMessageId)), selectedPath, rowMessages.map(m => String(m.id))),
-    [runFooters, selectedPath, rowMessages, voice.hidden])
+  const runFootersByAnchor = useMemo(() => placeRunFooters(runFooters.filter(footer => !voice.hidden.has(footer.anchorMessageId) && !voiceRows.has(footer.anchorMessageId)), selectedPath, rowMessages.map(m => String(m.id))),
+    [runFooters, selectedPath, rowMessages, voice.hidden, voiceRows])
   const runBoundarySignature = [...runFootersByAnchor.keys()].join('|')
 
   const messageRenderRows = useMemo<MessageRenderRow[]>(() => {
@@ -8020,7 +8026,7 @@ function Chat() {
       <SubagentTranscriptModal
         toolCallId={subagentTranscriptToolCallId}
         orchestrator={voice.preview && !subagentTranscriptToolCallId ? {
-          active: streamState.active && voice.preview.streamId === streamState.id,
+          active: streamState.active && voice.runs.some(run => run.streamId === streamState.id),
           content: <VoiceAgentPreview voice={voice} messages={displayMessages} grouped={groupToolReasoningRuns} />,
         } : undefined}
         onClose={() => { voice.setPreview(null); setSubagentTranscriptToolCallId(null) }}

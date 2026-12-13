@@ -147,6 +147,7 @@ if (!process.versions.electron) {
     let voiceBranch
     host.post('/api/voice/history', (_req, res) => res.json({ entries: voiceOnly && voiceStarts ?
       [{ id: 'user', kind: 'user', text: 'What is the status?', anchor: null, segment: 's' }] : [] }))
+    const spokenTask = 'Task (rephrased by voice):\nRun the checks.\n\nOriginal transcript (takes precedence):\nUm, run the checks.'
     const voiceEvent = event => voiceStream.write(`data: ${JSON.stringify(event)}\n\n`)
     if (voiceOnly) {
       host.post('/api/voice/start', (req, res) => {
@@ -297,7 +298,7 @@ if (!process.versions.electron) {
       executions++; run = body
       projector = new projectorModule.exports.RunSnapshotProjector()
       if (voiceOnly) {
-        if (body.parentId !== 'base' || body.content !== 'Run the checks' || body.provider !== 'zai' || body.operationId !== 'voice-command' || body.manualCompaction) {
+        if (body.parentId !== 'base' || body.content !== spokenTask || body.provider !== 'zai' || body.operationId !== 'voice-command' || body.manualCompaction) {
           res.status(400).json({ error: 'Unexpected voice handoff' }); return
         }
         const receipt = { status: 'accepted', epoch, operationId: body.operationId, conversationId: 'c1', streamId: body.streamId, lineageId: 'main', parentId: 'base', disposition: 'started' }
@@ -565,6 +566,26 @@ if (!process.versions.electron) {
       await wait(phone, `!senderTrack.enabled && played.muted && !document.querySelector('[role="meter"][aria-label="Microphone level"]')`, 'Reconnecting left capture enabled')
       voiceEvent({type:'connection', reconnecting:false})
       await wait(phone, `senderTrack.enabled && !played.muted && ${level} > 25`, 'Reconnecting did not restore the selected microphone')
+      const mute = 'button[aria-label="Mute microphone"]', unmute = 'button[aria-label="Unmute microphone"]'
+      const muted = `!fakeMic.enabled && !senderTrack.enabled && !played.muted && !!document.querySelector('${unmute}') && document.body.innerText.includes('Microphone muted') && !document.querySelector('[aria-label="Microphone level"]')`
+      await click(phone, mute)
+      await wait(phone, muted, 'Mute did not silence capture and outbound audio while preserving playback')
+      await settings()
+      await choose('input', 'desk')
+      await wait(phone, `fakeMic.input === 'desk' && !senderTrack.enabled && !fakeMic.enabled && document.querySelector('section[aria-label="Voice"]').innerText.includes('Microphone muted')`, 'Device change lost mute')
+      await closeSettings()
+      voiceEvent({type:'connection', reconnecting:true})
+      await wait(phone, `played.muted && !senderTrack.enabled`, 'Muted call did not reconnect')
+      voiceEvent({type:'connection', reconnecting:false})
+      await wait(phone, muted, 'Reconnecting undid microphone mute')
+      if (voiceHttps) {
+        await phone.webContents.executeJavaScript(`played.onpause()`)
+        await wait(phone, `document.body.innerText.includes('Tap to enable audio')`, 'Muted playback recovery was unavailable')
+        await phone.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Tap to enable audio').click()`, true)
+        await wait(phone, `${muted} && !document.body.innerText.includes('Tap to enable audio')`, 'Resuming playback unmuted the microphone')
+      }
+      await click(phone, unmute)
+      await wait(phone, `fakeMic.enabled && senderTrack.enabled && !played.muted && ${level} > 25`, 'Unmute failed to resume input')
       const wireTurn = (type, role, id) => phone.webContents.executeJavaScript(`voiceChannel.onmessage({ data: JSON.stringify({type:'turn.${type}',turn:{role:'${role}', id:'${id}'}}) })`)
       await wireTurn('created', 'user', 'u0')
       await wireTurn('done', 'user', 'u0'); await wireTurn('created', 'assistant', 'a0'); await wireTurn('done', 'assistant', 'a0')
@@ -612,11 +633,21 @@ if (!process.versions.electron) {
           const handoff = document.querySelector('[aria-label="Voice handoff"]')
           if (!handoff || getComputedStyle(handoff).color !== getComputedStyle(meter).color || handoff.getBoundingClientRect().right > innerWidth) return false
           const btn = document.querySelector('button[aria-label="End voice call"]'); if(!btn) return false
+          const micButton = document.querySelector('${mute}')
+          if (!micButton || micButton.nextElementSibling !== btn || getComputedStyle(micButton).color !== getComputedStyle(meter).color) return false
           const css = getComputedStyle(btn), rect = btn.getBoundingClientRect()
           const luma = s => s.match(/[0-9]+/g).slice(0,3).reduce((sum,c,i) => { const v = Number(c)/255; return sum + [0.2126,0.7152,0.0722][i] * (v <= 0.04045 ? v/12.92 : ((v+.055)/1.055)**2.4) }, 0)
           const fg = luma(css.color), bg = luma(css.backgroundColor)
           return css.color === '${dark ? 'rgb(244, 221, 255)' : 'rgb(87, 34, 135)'}' && rect.right <= innerWidth && rect.width >= 40 && (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05) >= 4.5
         })()`, 'Voice button or meter contrast or reachability failed')
+        await click(phone, mute)
+        await wait(phone, `${muted} && (() => {
+          const button = document.querySelector('${unmute}'), rect = button.getBoundingClientRect()
+          const css = getComputedStyle(button), active = getComputedStyle(button.nextElementSibling)
+          return css.color === active.color && css.backgroundColor === active.backgroundColor && rect.left >= 0 && rect.width >= 40 && rect.right <= innerWidth
+        })()`, 'Mute control missed active theme contrast or touch sizing')
+        await click(phone, unmute)
+        await wait(phone, `fakeMic.enabled && senderTrack.enabled`, 'Mute did not toggle off')
         if (voiceHttps) {
           await phone.webContents.executeJavaScript(`window.blockPlayback = true; played.onpause()`)
           await wait(phone, `(() => {
@@ -648,9 +679,9 @@ if (!process.versions.electron) {
       await wait(phone, `document.body.innerText.includes('Handoff not confirmed')`, 'Rejected handoff was invisible in the transcript')
       await click(phone, '[aria-label="Dismiss voice error"]')
       if (executions) throw new Error('Known status or blocked request triggered a new execution')
-      entry('command', 'user', 'Run the checks')
+      entry('command', 'user', 'Um, run the checks.')
       entry('agent', 'run', 'Selected agent', 'voice-command')
-      const command = { type: 'delegate', text: 'Run the checks', id: 'voice-command' }
+      const command = { type: 'delegate', text: spokenTask, id: 'voice-command' }
       voiceEvent(command); voiceEvent(command)
       await wait(phone, `!!document.querySelector('button[aria-label="Stop generation"]')`, 'Spoken work failed to start')
       entry('started', 'handoff', 'Execution agent started working on your request.')
@@ -660,11 +691,14 @@ if (!process.versions.electron) {
       await click(phone, '.subagent-timeline-control')
       await wait(phone, `document.querySelector('[aria-label="Transcript messages"]')?.innerText.includes('Agent partial reply')`, 'Live agent partial missing from modal')
       await click(phone, '[aria-label="Close subagent transcript"]')
-      voiceEvent({ type: 'delegate', text: 'Check one more file', id: 'follow-up' })
+      const followUp = 'Task (rephrased by voice):\nCheck one more file.\n\nOriginal transcript (takes precedence):\nAnd, uh, check one more file.'
+      voiceEvent({ type: 'delegate', text: followUp, id: 'follow-up' })
       for (let i = 0; !queued && i < 80; i++) await new Promise(resolve => setTimeout(resolve, 25))
-      if (executions !== 1 || queued?.content !== 'Check one more file') throw new Error('Voice did not steer the original run exactly once')
+      if (executions !== 1 || queued?.content !== followUp) throw new Error('Voice did not steer the original run exactly once')
       entry('queued', 'handoff', 'Request queued for the execution agent.')
       await wait(phone, `document.body.innerText.includes('Request queued for the execution agent')`, 'Missing queue confirmation')
+      await click(phone, mute)
+      await wait(phone, muted, 'Mute unavailable while the agent was running')
       await click(phone, 'button[aria-label="End voice call"]')
       await wait(phone, `document.body.innerText.includes('Agent partial reply') && !!document.querySelector('button[aria-label="Stop generation"]')`, 'Mic off did not return the running agent inline')
       await wait(phone, `fakeMic.readyState === 'ended' && !!document.querySelector('${mic}') && document.querySelector('textarea[placeholder="Type your message..."]').value === 'Keep my draft'`, 'Hangup lost draft or did not stop mic')
@@ -672,16 +706,21 @@ if (!process.versions.electron) {
       if (voiceStarts !== 1 || voiceStops !== 1) throw new Error(`Wrong call count ${voiceStarts}/${voiceStops}`)
       await wait(phone, `voiceTracks.every(track => track.readyState === 'ended') && !document.querySelector('[role="meter"][aria-label="Microphone level"]')`, 'A microphone outlived the call')
       await click(phone, mic)
-      await wait(phone, `fakeMic.enabled && document.body.innerText.includes('Same agent') && !document.body.innerText.includes('Agent partial reply') && !!document.querySelector('button[aria-label="Stop generation"]')`, 'Re-entering voice during a turn did not adopt it')
+      await wait(phone, `fakeMic.enabled && !!document.querySelector('${mute}') && document.body.innerText.includes('Same agent') && !document.body.innerText.includes('Agent partial reply') && !!document.querySelector('button[aria-label="Stop generation"]')`, 'Re-entering voice during a turn did not adopt it')
+      // The turn is saved before its host marker arrives on the voice channel. It must not flash in chat.
+      rows.push({ ...row('voice-step', 'assistant', 'Agent partial reply', 'spoken'), lineage_id: 'main', meta: { runStatistics: { version: 1, streamId: run.streamId, kind: 'model_response' } } })
+      publish({ type: 'assistant_message_persisted', message: rows.at(-1), lineageId: 'main' })
+      await new Promise(resolve => setTimeout(resolve, 500))
+      if (await phone.webContents.executeJavaScript(`document.body.innerText.includes('Agent partial reply')`)) throw new Error('A saved agent step appeared in chat during voice')
       await click(phone, '.subagent-timeline-control')
-      await wait(phone, `document.querySelector('[aria-label="Transcript messages"]')?.innerText.includes('Agent partial reply')`, 'Reattached transcript lost live output')
+      await wait(phone, `document.querySelector('[aria-label="Transcript messages"]')?.innerText.includes('Agent partial reply')`, 'Reattached transcript lost the saved step')
       await click(phone, '[aria-label="Close subagent transcript"]')
       if (voiceHttps) {
         await phone.webContents.executeJavaScript(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`)
         await wait(phone, `fakeMic.readyState === 'ended' && senderTrack.readyState === 'ended' && played.srcObject === null`, 'Backgrounded phone retained audio')
         console.log('PASS blocked playback recovery, muted until tap, background releases both tracks')
       } else await click(phone, 'button[aria-label="End voice call"]')
-      await wait(phone, `fakeMic.readyState === 'ended' && document.body.innerText.includes('Agent partial reply')`, 'Hanging up a second time lost the in-flight turn')
+      await wait(phone, `fakeMic.readyState === 'ended' && document.body.innerText.includes('Agent partial reply')`, 'Hanging up a second time lost the saved turn')
       if (executions !== 1 || voiceStarts !== 2) throw new Error('Re-entry duplicated work')
       await wait(phone, `!!document.querySelector('[aria-label="Branch voice message"]')`, 'History lost first voice branch action')
       await click(phone, '[aria-label="Branch voice message"]')

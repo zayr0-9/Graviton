@@ -3,13 +3,14 @@ import { useAppSelector } from '../../hooks/redux'
 import { AgentTranscriptRows } from './AgentTranscriptRows'
 import { StreamingThinkingIndicator } from '../StreamingThinkingIndicator'
 import { BackgroundTasksIndicator } from '../StreamingThinkingIndicator/BackgroundTasksIndicator'
-import { buildAgentPreviewRows } from './agentPreviewContent'
+import { buildAgentPreviewRows, type PreviewRow } from './agentPreviewContent'
 import { buildForkPreviewRows, createAgentPreviewRunsSelector } from './agentForkPreview'
 import { ConversationLinkRootProvider } from '../MarkdownLink/markdownLinkRoot'
 
 export interface AgentPreviewScrollState { top: number; following: boolean }
+const none: PreviewRow[] = []
 
-export const AgentRunPreview = memo(function AgentRunPreview({ streamId, grouped, fillHeight = false, transcriptLabel = 'Run transcript', wholeFork = false, isStreaming = false, scrollState }: { streamId: string; grouped: boolean; fillHeight?: boolean; transcriptLabel?: string; wholeFork?: boolean; isStreaming?: boolean; scrollState?: AgentPreviewScrollState }) {
+export const AgentRunPreview = memo(function AgentRunPreview({ streamId, grouped, fillHeight = false, transcriptLabel = 'Run transcript', wholeFork = false, isStreaming = false, scrollState, leading = none }: { streamId: string; grouped: boolean; fillHeight?: boolean; transcriptLabel?: string; wholeFork?: boolean; isStreaming?: boolean; scrollState?: AgentPreviewScrollState; leading?: PreviewRow[] }) {
   const selectRuns = useMemo(() => createAgentPreviewRunsSelector(streamId, wholeFork), [streamId, wholeFork])
   const runs = useAppSelector(selectRuns)
   const run = runs.find(preview => preview.streamId === streamId)
@@ -36,7 +37,7 @@ export const AgentRunPreview = memo(function AgentRunPreview({ streamId, grouped
   useEffect(() => {
     const element = scrollRef.current
     if (element && followRef.current) element.scrollTop = element.scrollHeight
-  }, [rows, grouped, showActivity, compacting])
+  }, [rows, leading, grouped, showActivity, compacting])
 
   if (!run) return <p className='p-4 text-sm text-neutral-500'>No captured transcript is available for this run. Use Open chat to view saved messages.</p>
 
@@ -53,7 +54,8 @@ export const AgentRunPreview = memo(function AgentRunPreview({ streamId, grouped
           setFollowing(followRef.current)
           if (scrollState) { scrollState.top = element.scrollTop; scrollState.following = followRef.current }
         }}>
-        {rows.length === 0 ? !showActivity && <p className='p-3 text-sm text-neutral-500'>Waiting for run output…</p> :
+        {leading.length > 0 && <AgentTranscriptRows rows={leading} idPrefix='agent-preview-earlier' grouped={grouped} />}
+        {rows.length === 0 ? !showActivity && !leading.length && <p className='p-3 text-sm text-neutral-500'>Waiting for run output…</p> :
           <AgentTranscriptRows rows={rows} idPrefix='agent-preview' grouped={grouped} />}
         {showActivity && (
           <div className={`${rows.length > 0 ? 'pt-2' : 'pt-1'} px-0 sm:px-2`}>

@@ -5,7 +5,8 @@ import { getAuthManager } from '../../auth/runtime.js'
 import type { VoiceRepo } from '../persistence/voiceRepo.js'
 import { createLiveCall, LiveSideband, VoiceError } from './liveVoice.js'
 import type { ProviderRouter } from './providerRouter.js'
-import { reportTool, summarizeVoice, visibleVoiceText, VoiceProgress, voiceText } from './voiceContext.js'
+import { reportTool, summarizeVoice, visibleVoiceText, voiceIntent, VoiceProgress, voiceRequest, voiceText, VOICE_ROUTING_MODEL,
+  type VoiceIntent, type VoiceTurn } from './voiceContext.js'
 
 /** Match one delegation to one finalized spoken turn, in either event order. Never
  * execute generated delegation text, context appends, or unfinished captions. */
@@ -84,7 +85,6 @@ export class SpokenTurns {
       if (turnId && this.seen.has(`handoff:${turnId}`)) return
       if (turnId) this.seen.add(`handoff:${turnId}`)
       this.pending = { id: item.id, turnId, at: now }
-      this.handoff('Voice requested a handoff to the execution agent.')
       if (!this.turn) this.timer = setTimeout(() => this.cancelHandoff(), 15000)
     } else return
     if (this.pending && this.turn) {
@@ -123,6 +123,9 @@ export class VoiceSession {
   private readonly facts = new Map<string, string>()
   private readonly baseline = new Set<string>()
   private delegation?: string
+  private recent: VoiceTurn[] = []
+  private routing: Promise<void> = Promise.resolve()
+  private judge?: (text: string, before: VoiceTurn[]) => Promise<VoiceIntent | undefined>
   private sink?: (event: VoiceUpdate) => void
   private sideband?: LiveSideband
   private connect?: Awaited<ReturnType<typeof createLiveCall>>['connect']
@@ -132,33 +135,68 @@ export class VoiceSession {
     this.scope = { conversationId: scope.conversationId, lineageId: scope.lineageId }
     this.deadlines.push(setTimeout(() => { if (!this.active) this.stop('Voice setup timed out.') }, 150000))
     this.turns = new SpokenTurns(event => {
-      if (event.type === 'delegate') {
-        // Some Live deployments delegate even a status-only question. Resolve that
-        // handoff from the local snapshot; never turn it into an agent round trip.
-        const question = event.text.trim().replace(/[?.!]+$/, '').toLowerCase()
-        const statusOnly = /^(?:(?:what(?:'s| is) (?:the |your )?|any )?(?:status|progress|updates?|status updates?|progress updates?)|how(?:'s| is) (?:it|that|the (?:build|task|work)) going|what are you (?:doing|working on)|are you (?:done|finished)|did (?:the )?(?:tests?|build) pass)$/.test(question)
-        if (statusOnly && (this.facts.size || this.latest)) {
-          this.entry('handoff', 'Using the latest status. No new work started.')
-          const snapshot = [...new Set([...this.facts.values(), this.latest])].filter(Boolean).join(' ')
-          this.sideband?.send(`Last verified status: ${voiceText(snapshot, 1000)} Answer directly.`, true, event.id)
-          return
-        }
-        this.delegation = event.id
-        const id = randomUUID()
-        this.spokenRequests.add(id)
-        this.awaitingAdmission.set(id, setTimeout(() => this.unconfirmed(id), 15000))
-        this.sink?.({ ...event, id })
-      } else this.sink?.(event)
-    }, (role, text) => this.entry(role, text), text => this.handoff(text))
+      if (event.type === 'delegate') this.routing = this.routing.then(() => this.route(event.id, event.text)).catch(() => this.stop('Could not sync voice handoff.'))
+      else this.sink?.(event)
+    }, (role, text) => {
+      this.entry(role, text)
+      this.recent = [...this.recent, { role, text }].slice(-12)
+    }, text => this.handoff(text))
   }
 
-  async prepare(start: VoiceStart, router: ProviderRouter) {
+  // The voice model proposes a handoff; only the person's own finished request
+  // starts work. Conversation it delegated anyway goes back to it to answer.
+  private async route(delegation: string, text: string) {
+    let at = this.recent.length
+    while (at-- > 0) if (this.recent[at].role === 'user' && this.recent[at].text === text) break
+    const before = at < 0 ? this.recent : this.recent.slice(0, at)
+    const question = text.trim().replace(/[?.!]+$/, '').toLowerCase()
+    const statusOnly = /^(?:(?:what(?:'s| is) (?:the |your )?|any )?(?:status|progress|updates?|status updates?|progress updates?)|how(?:'s| is) (?:it|that|the (?:build|task|work)) going|what are you (?:doing|working on)|are you (?:done|finished)|did (?:the )?(?:tests?|build) pass)$/.test(question)
+    let intent: VoiceIntent | undefined = statusOnly ? { kind: 'talk' } : undefined
+    if (!intent && this.judge) {
+      try { intent = await this.judge(text, before) }
+      catch { /* The voice model's own decision stands. */ }
+      if (this.abort.signal.aborted) return
+    }
+    if (intent && intent.kind !== 'work') {
+      this.entry('handoff', 'Kept in voice. Nothing was sent to the execution agent.')
+      const known = [...new Set([...this.facts.values(), this.latest])].filter(Boolean).join(' ')
+      this.sideband?.send(intent.kind === 'unclear'
+        ? 'Not sent to the agent. It is unclear whether they want work done. Ask one short question to confirm, and delegate only after they say yes.'
+        : `Not sent to the agent: this is conversation, not a request for work. Answer it yourself now. The agent is ${this.runs.size ? 'working' : 'idle, nothing is running'}.${known ? ` Last verified: ${voiceText(known, 1000)}` : ''} If you lack a fact, say so instead of checking.`,
+      true, delegation)
+      return
+    }
+    this.recent = at < 0 ? [] : this.recent.slice(at + 1)
+    this.delegation = delegation
+    const id = randomUUID()
+    this.spokenRequests.add(id)
+    this.awaitingAdmission.set(id, setTimeout(() => this.unconfirmed(id), 15000))
+    this.handoff('Voice requested a handoff to the execution agent.')
+    this.sideband?.send('Sent to the agent. Report only what it confirms.', false, delegation)
+    this.sink?.({ type: 'delegate', id, text: voiceRequest(text, before, intent?.prompt) })
+  }
+
+  async prepare(start: VoiceStart, router: ProviderRouter, routingModels = [VOICE_ROUTING_MODEL]) {
     const sessionId = getAuthManager().snapshot('codex').sessionId
     if (!sessionId) throw new VoiceError('Sign in to OpenAI to use voice.')
     const unsubscribe = getAuthManager().subscribe(next => {
       if (next.sessionId !== sessionId || !['ready', 'refreshing'].includes(next.status)) this.stop('OpenAI sign-in changed.')
     })
     this.abort.signal.addEventListener('abort', unsubscribe, { once: true })
+    const models = [...new Set(routingModels.filter(Boolean))]
+    let failures = 0
+    this.judge = async (text, before) => {
+      if (!models.length) return undefined
+      try {
+        const intent = await voiceIntent(router, models[0], sessionId, { text, before, working: this.runs.size > 0 }, this.abort.signal)
+        failures = 0
+        return intent
+      } catch (error) {
+        // An unavailable or slow model must not delay every later handoff.
+        if (!this.abort.signal.aborted && ++failures >= 2) { models.shift(); failures = 0 }
+        throw error
+      }
+    }
     const { head, path } = this.repo.snapshot(this.scope)
     if (head !== start.anchor) throw new VoiceError('This branch changed. Select its latest message and try again.')
     for (const row of path) this.baseline.add(row.id)

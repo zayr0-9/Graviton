@@ -48,15 +48,15 @@ export class VoiceTurnMonitor {
       if (this.feedback !== 'Speaking') this.status('')
     } else if (type === 'delegation.created') {
       // With filler disabled, Live may wait for the client before it emits
-      // turn.done. Acknowledge receipt, NOT execution. Only the host can pair
-      // a finalized user turn with a delegation and dispatch it.
+      // turn.done. Acknowledge receipt, NOT a handoff: the host decides from the
+      // finalized turn whether this reaches the agent or stays in conversation.
       const item = event.item
       if (!this.inputId || this.acknowledged || !isVoiceDelegation(item) || item.user_bidi_turn_id !== this.inputId) return
       this.acknowledged = this.suppressed = true
       this.missedSince = this.cuedAt = undefined
       this.status('Waiting for a reply…')
       this.send(JSON.stringify({ type: 'delegation.context.append', channel: 'speakable', delegation_item_id: item.id,
-        content: [{ type: 'input_text', text: 'Handoff requested. Briefly acknowledge the request now. The agent has not started yet. Do not delegate again.' }] }))
+        content: [{ type: 'input_text', text: 'Noted. Acknowledge in a few words. Do not say the agent has started or that anything is done: Graviton confirms next whether this goes to the agent. Do not delegate again.' }] }))
     } else if (type === 'output_transcript.added' || (type === 'turn.created' && turn?.role === 'assistant')) {
       if (turn?.id) this.outputId = turn.id
       if (this.inputId) this.suppressed = true

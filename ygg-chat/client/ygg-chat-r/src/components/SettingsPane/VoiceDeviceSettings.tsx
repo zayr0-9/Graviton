@@ -6,7 +6,7 @@ import type { useVoiceSession } from '../../hooks/useVoiceSession'
 import { VoiceInputMeter } from '../ChatPane/VoiceInputMeter'
 import type { SettingsSectionThemeColors } from './settingsSectionTheme'
 
-export type VoiceSettingsSession = Pick<ReturnType<typeof useVoiceSession>, 'state' | 'microphone' | 'changeDevice'>
+export type VoiceSettingsSession = Pick<ReturnType<typeof useVoiceSession>, 'state' | 'microphone' | 'muted' | 'changeDevice'>
 
 export function VoiceDeviceSettings({ voice, colors }: { voice: VoiceSettingsSession; colors: SettingsSectionThemeColors | null }) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
@@ -195,7 +195,7 @@ export function VoiceDeviceSettings({ voice, colors }: { voice: VoiceSettingsSes
         onChange={event => adjustCutoff(event.currentTarget.valueAsNumber)} />
       <p className='text-xs'>Move right until fan noise shows “Mic cut”. Move left if your voice doesn’t open the mic.</p>
     </div>
-    {input && <VoiceInputMeter input={input} tuning />}
+    {voice.muted ? <p role='status'>Microphone muted</p> : input && <VoiceInputMeter input={input} tuning />}
     {issue ? <p>{issue}</p> : !input && !testing && !call && !error && (
       permission === 'denied' ? <p>{microphoneDenied()}</p> : permission === 'granted' ? <p>Microphone access allowed on this device.</p> :
         !devices.some(item => item.kind === 'audioinput' && item.label) && <p>Tap Test to allow microphone access on this device.</p>
