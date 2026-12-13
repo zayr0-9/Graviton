@@ -8,6 +8,19 @@ Historical gaps have been reconstructed from Git tags, app-version changes, and 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-13
+
+### Added
+
+- Start a voice call from chat on desktop or in a supported secure browser. Sign in to OpenAI and allow microphone access to talk while your selected agent works.
+- Mute your microphone beside the hang-up button without losing replies. Mute stays on through reconnects and microphone changes. Test devices and adjust noise filtering and mic cutoff in Chat Settings → Voice.
+- Follow the agent's work in one continuous transcript. You can end the call without stopping an ongoing task.
+
+### Changed
+
+- Voice distinguishes conversation and status questions from requests for work. Spoken tasks can include a clearer prompt alongside your original transcript and recent context, using your existing permissions.
+- Model-managed subagents inherit eligible tools without overwriting the tool selection saved for user-managed mode.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
