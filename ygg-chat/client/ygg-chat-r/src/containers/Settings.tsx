@@ -335,6 +335,8 @@ const Settings: React.FC = () => {
     () => loadRemoteServerSettings().remoteBaseUrl ?? ''
   )
   const [detectedLocalServerOrigin, setDetectedLocalServerOrigin] = useState<string>('')
+  const [loopbackPort, setLoopbackPort] = useState<number | null>(null)
+  const [qrConsent, setQrConsent] = useState<string | null>(null)
   const [hostExposureStatus, setHostExposureStatus] = useState('')
   const [hostExposed, setHostExposed] = useState(false)
   const [networkBindingStatus, setNetworkBindingStatus] = useState<HostNetworkBindingStatus | null>(null)
@@ -492,7 +494,9 @@ const Settings: React.FC = () => {
   }
   const normalizedRemoteBaseUrlInput = normalizeRemoteBaseUrl(remoteBaseUrlInput)
   const effectiveSharedBrowserUrl = buildSharedBrowserUrl(normalizedRemoteBaseUrlInput || detectedLocalServerOrigin)
-  const remoteQrCodeImageUrl = effectiveSharedBrowserUrl
+  const secureSharedLink = effectiveSharedBrowserUrl?.startsWith('https://')
+  // Never submit a private HTTPS hostname to the third-party QR service on load or while typing.
+  const remoteQrCodeImageUrl = effectiveSharedBrowserUrl && (!secureSharedLink || qrConsent === effectiveSharedBrowserUrl)
     ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(effectiveSharedBrowserUrl)}`
     : null
   const subagentProviderForModels = subagentSettings.defaultProvider || providers.currentProvider || 'OpenAI (ChatGPT)'
@@ -568,6 +572,7 @@ const Settings: React.FC = () => {
       if (status.localServerRunning) {
         const host = status.localServerBindHost.includes(':') ? `[${status.localServerBindHost}]` : status.localServerBindHost
         setHostExposureStatus(`Bound ${host}:${status.localServerPort}`)
+        if (host === '127.0.0.1' || host === '0.0.0.0') setLoopbackPort(status.localServerPort)
       } else {
         setHostExposureStatus(`Not listening${status.localServerError ? `: ${status.localServerError}` : ''}`)
       }
@@ -4074,7 +4079,7 @@ const Settings: React.FC = () => {
           <SettingsSection
             title='Remote UI Access'
             description='Choose which network interfaces Graviton listens on.'
-            features={['Network binding', 'Remote server URL', 'Shared UI actions', 'QR code']}
+            features={['Network binding', 'Remote server URL', 'Shared UI actions', 'QR code', 'Mobile voice', 'HTTPS', 'Microphone']}
           >
             <div className='mb-5 flex flex-col items-start gap-2'>
               <label htmlFor='host-network-binding' className='text-base font-medium text-stone-900 dark:text-stone-100'>Network binding</label>
@@ -4188,11 +4193,20 @@ const Settings: React.FC = () => {
                   <p className='font-medium mb-1 text-stone-700 dark:text-stone-200'>Shared UI URL</p>
                   <p>{effectiveSharedBrowserUrl || 'Unavailable'}</p>
                 </div>
+                <details className='space-y-2 rounded-xl bg-stone-100 p-3 text-sm text-stone-800 dark:bg-stone-900 dark:text-stone-100'
+                  style={{ backgroundColor: subagentColors?.cardBg, color: subagentColors?.titleText }}>
+                  <summary className='cursor-pointer font-medium'>{secureSharedLink ? 'Mobile voice setup' : 'Mobile voice requires HTTPS'}</summary>
+                  <p>Use a private HTTPS proxy with a trusted certificate. Changing the link alone won’t enable HTTPS. Restrict access to trusted devices: the shared UI can use host files and tools.</p>
+                  {loopbackPort && <p>For Tailscale, keep the host on Local only and run <code className='select-all'>tailscale serve {loopbackPort}</code> in a terminal. Keep it running and open the printed HTTPS link on your phone. Don’t use Funnel.</p>}
+                  <p>Open the link directly in Safari or Chrome. In Chat Settings → Voice, test the microphone and choose Allow.</p>
+                </details>
               </div>
 
               <div className='flex flex-col items-start gap-2'>
                 <p className='text-sm font-medium text-stone-900 dark:text-stone-100'>Scan QR (phone)</p>
-                {remoteQrCodeImageUrl ? (
+                {secureSharedLink && effectiveSharedBrowserUrl && !remoteQrCodeImageUrl ? (
+                  <Button variant='outline2' size='small' onClick={() => setQrConsent(effectiveSharedBrowserUrl)}>Share URL with QR service</Button>
+                ) : remoteQrCodeImageUrl ? (
                   <img
                     src={remoteQrCodeImageUrl}
                     alt='QR code for shared UI URL'

@@ -1,3 +1,4 @@
+import { reportTool, type VoiceProgress } from './voiceContext.js'
 import { getAuthManager } from '../../auth/runtime.js'
 import type { HeadlessStreamEvent } from '../../../../../shared/headlessApi.js'
 import type { ModelRequestMeasurement } from '../../../../../shared/runStatistics.js'
@@ -230,6 +231,8 @@ export interface ToolLoopRunInput {
    * manager discovery must not change the provider's tool prefix.
    */
   refreshTools?: (currentTools: ProviderToolDefinition[]) => ProviderToolDefinition[]
+  /** Resolved at each safe turn boundary: a call can start or end mid-run. */
+  voiceProgress?: () => VoiceProgress | undefined
   streamId?: string | null
   rootPath?: string | null
   fullAccess?: boolean
@@ -936,6 +939,7 @@ export class ToolLoopService {
       accessToken: input.accessToken ?? null,
       accountId: input.accountId ?? null,
       tools: params.disableTools ? undefined : input.tools,
+      ...(input.tools?.length === 1 && input.tools[0] === reportTool ? { disableHostedTools: true } : {}),
       think: input.think,
       temperature: input.temperature,
       signal: input.signal,
@@ -1397,6 +1401,15 @@ export class ToolLoopService {
       const refreshedTools = input.refreshTools ? input.refreshTools(input.tools ?? []) : input.tools
       input.tools = refreshedTools ? filterToolsForOperationMode(refreshedTools, activeOperationMode) : undefined
 
+      const ordinaryTools = input.tools?.filter(tool => tool.name !== reportTool.name)
+      if (input.voiceProgress) input.tools = ordinaryTools
+      const voice = phaseState.current ? undefined : input.voiceProgress?.()
+      const reportFirst = voice && turn < maxTurns && voice.boundary()
+      if (voice) {
+        input.tools = reportFirst ? [reportTool] : [...(ordinaryTools ?? []), reportTool]
+        if (reportFirst) turnSystemPromptOverride = [turnSystemPromptOverride ?? input.systemPrompt,
+          'A voice progress report is due. Call report_progress now with confirmed outcomes, including any completed children and next step. Use only known facts. Normal tools return on your next turn.'].filter(Boolean).join('\n\n')
+      }
       const providerModeRevision = input.modeControl?.revision ?? 0
       // Generate the turn, retrying once on an empty response when enabled.
       const assistantMeta = phaseState.current
@@ -1438,6 +1451,9 @@ export class ToolLoopService {
         ? output.toolCalls.map(normalizeToolCall).filter((call): call is ProviderToolCall => Boolean(call))
         : []
 
+      // Restore the ordinary dispatch allowlist. One report-only attempt is enough;
+      // a provider that declines to call a tool must not strand the user's task.
+      if (voice) input.tools = [...(ordinaryTools ?? []), reportTool]
       const assistantContentBlocks = appendGeneratedBlocks({
         ...output,
         toolCalls: assistantToolCalls,
@@ -1523,6 +1539,13 @@ export class ToolLoopService {
       emit({ type: 'assistant_message_persisted', message: assistantForHistory })
 
       if (!assistantToolCalls.length) {
+        if (reportFirst && turn < maxTurns) {
+          voice?.acknowledge()
+          emit({ type: 'tool_loop', status: 'turn_completed', turn, maxTurns, continued: true })
+          currentParentId = assistantMessage.id
+          currentUserContent = 'Continue the original task. Normal tools are available again.'
+          continue
+        }
         // Phase 3 Stop hook (parity with the renderer's shouldContinueFromStopHook,
         // chatActions.ts:3567-3587): on a would-be natural stop, a configured Stop hook
         // may force one more turn. Reuses the existing for-loop — no parallel loop. The
@@ -1707,6 +1730,9 @@ export class ToolLoopService {
         const startedAt = Date.now()
 
         try {
+          if (reportFirst && toolCall.name !== reportTool.name && input.voiceProgress?.() === voice && voice.due()) {
+            throw new Error('Report voice progress before continuing with other tools.')
+          }
           activeOperationMode = input.modeControl?.mode ?? activeOperationMode
           // A manual downgrade blocks this already-issued batch without immediately
           // asking the user to undo their switch. Future model turns can request an upgrade.

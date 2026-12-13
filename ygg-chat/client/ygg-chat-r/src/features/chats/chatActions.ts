@@ -898,7 +898,7 @@ export const compactBranch = createAsyncThunk<
 
 export const sendMessage = createAsyncThunk<
   { messageId: MessageId | null; userMessage: any; streamId: string },
-  SendMessagePayload & { streamId?: string; manualCompaction?: boolean },
+  SendMessagePayload & { streamId?: string; operationId?: string; manualCompaction?: boolean },
   { state: RootState; extra: ThunkExtraArgument }
 >(
   'chat/sendMessage',
@@ -916,6 +916,7 @@ export const sendMessage = createAsyncThunk<
       cwd,
       operationMode: requestedOperationMode,
       streamId: providedStreamId,
+      operationId,
       selectionRevision: requestedSelectionRevision,
       lineageId: providedLineageId,
       branchPath: providedBranchPath,
@@ -1094,6 +1095,7 @@ export const sendMessage = createAsyncThunk<
         const access = readFullAccessChoice(modelSelectionState, accessKey)
         const { path, body } = buildServerLoopRequest(operation, {
           messageId: summaryHandoff ? String(summaryHandoff.id) : undefined,
+          operationId,
           manualCompaction,
           isBranch,
           conversationId: String(conversationId),

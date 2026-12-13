@@ -69,6 +69,7 @@ import { TranscriptRevisionRepo } from '../persistence/transcriptRevisionRepo.js
 import { parseTranscriptRevisionRequest, TRANSCRIPT_REVISION_TOOL } from '../../../../../shared/transcriptRevision.js'
 
 interface ChatOrchestratorDeps {
+  voice?: import('./voiceSession.js').VoiceSessions
   db: any
   statements: any
   tokenStore?: ProviderTokenStore
@@ -141,7 +142,7 @@ function claudeSlashCommandError(name?: string): Error {
 }
 /** Tools that never prompt for permission (mirrors the renderer TOOL_PERMISSION_ALWAYS_BYPASS). */
 // switch_mode asks for Agent mode through its own upgrade dialog; a second prompt adds nothing.
-const ALWAYS_BYPASS_TOOLS = new Set(['skill_manager', 'multi_call', 'context_status', 'switch_mode'])
+const ALWAYS_BYPASS_TOOLS = new Set(['skill_manager', 'multi_call', 'context_status', 'switch_mode', 'report_progress'])
 /** custom_tool_manager actions that are read-only/management (bypass) vs 'invoke' (prompt). */
 const CUSTOM_TOOL_MANAGER_BYPASS_ACTIONS = new Set([
   'search',
@@ -828,6 +829,7 @@ export class ChatOrchestrator implements HeadlessChatOrchestrator {
     }
     if (!run.queue.closed) {
       run.queue.enqueue(submission, run.control.revision)
+      if (!submission.watcherCompletion) this.voice?.bound(streamId)?.queue(submission.requestId, submission.content)
       run.wake?.()
       return { snapshot: run.queue.snapshot() }
     }
@@ -842,6 +844,7 @@ export class ChatOrchestrator implements HeadlessChatOrchestrator {
   private claimSuccessor(run: InputRun, submission: QueuedMessageSubmission, lineageId: string, parentId: string): HeadlessMessageRequest {
     const nextId = uuidv4()
     run.successor = nextId
+    this.voice?.ownerForBranch(run.request.conversationId, lineageId)?.successor(submission.requestId, nextId)
     run.restartRequestId = submission.requestId
     run.restartFingerprint = queuedSubmissionFingerprint(submission)
     return { ...run.request, operation: 'send', streamId: nextId, lineageId,
@@ -945,7 +948,10 @@ export class ChatOrchestrator implements HeadlessChatOrchestrator {
   private readonly claudeSessionRepo: ClaudeSessionRepo
   private readonly claudeSessions: ClaudeSessionService
 
+  private readonly voice?: ChatOrchestratorDeps['voice']
+
   constructor(deps: ChatOrchestratorDeps) {
+    this.voice = deps.voice
     this.db = deps.db
     this.statements = deps.statements
     this.hydrateModelImages = createModelImageHydrator(deps.db.name, deps.statements)
@@ -1425,6 +1431,7 @@ export class ChatOrchestrator implements HeadlessChatOrchestrator {
     }
     const rawEmit = emit
     emit = event => {
+      if (!request.manualCompaction) this.voice?.observe(request.conversationId, trackedLineageId, trackedStreamId, event)
       if ((event.type === 'context_compaction' && event.status === 'completed') ||
           (event.type === 'tool_loop' && event.status === 'empty_turn_retry')) runUsageIncomplete = true
       if (event.type === 'permission_required' || event.type === 'operation_mode_upgrade_required') waitingTools.set(event.toolCallId, event.toolName)
@@ -1939,6 +1946,7 @@ export class ChatOrchestrator implements HeadlessChatOrchestrator {
         userMessage: resolved.userMessage, parentId: resolved.assistantParentId, sourceMessageId: sourceId ?? null,
         fork: request.operation !== 'send' || Boolean(request.isBranch), cwd: contextRootPath!, sink, signal, hookSession, nativeCommand, reviseTranscript,
         additionalDirectories: parseAdditionalCwds(conversation.additional_cwds), queuedInput,
+        voice: () => this.voice?.bound(trackedStreamId),
         bindTasks: control => { inputRun.claudeTasks = control; return () => { inputRun.claudeTasks = undefined } },
         emit: event => { if (event.type === 'assistant_message_persisted') lastPersistedAssistantId = event.message?.id ?? lastPersistedAssistantId; emit(event) } })
       if (!signal?.aborted && !request.manualCompaction) {
@@ -2194,6 +2202,7 @@ export class ChatOrchestrator implements HeadlessChatOrchestrator {
         serviceTier: request.serviceTier,
         promptCacheRetention: request.promptCacheRetention,
         tools: resolvedTools,
+        voiceProgress: () => this.voice?.bound(trackedStreamId)?.progress,
         streamId: trackedStreamId,
         rootPath: request.rootPath ?? conversation?.cwd ?? null,
         fullAccess: request.fullAccess === true,

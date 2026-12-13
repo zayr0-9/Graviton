@@ -79,8 +79,11 @@ export const normalizeSubagentRunRow = (row: any, messages: SubagentMessageRow[]
 export class SubagentRunRepo {
   private readonly statements: any
 
-  constructor(deps: { statements: any }) {
+  private readonly onTerminal?: (row: SubagentRunRow) => void
+
+  constructor(deps: { statements: any; onTerminal?: (row: SubagentRunRow) => void }) {
     this.statements = deps.statements
+    this.onTerminal = deps.onTerminal
   }
 
   createRun(input: CreateSubagentRunInput): SubagentRunRow {
@@ -153,7 +156,9 @@ export class SubagentRunRepo {
     )
     const row = this.statements.getSubagentRunById.get(runId)
     if (!row) return null
-    return normalizeSubagentRunRow(row, this.getMessages(runId))
+    const run = normalizeSubagentRunRow(row, this.getMessages(runId))
+    if (patch.status && patch.status !== 'running') this.onTerminal?.(run)
+    return run
   }
 
   appendMessage(runId: string, input: AppendSubagentMessageInput): SubagentMessageRow {

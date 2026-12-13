@@ -1,4 +1,4 @@
-import { PARENT_ONLY_TOOLS } from '../../../../../shared/hostSubagentPreferences'
+import { PARENT_ONLY_TOOLS, subagentToolAllowlist } from '../../../../../shared/hostSubagentPreferences'
 import type { QueryClient } from '@tanstack/react-query'
 import type { RootState } from '../../store/store'
 import type { Model, OperationMode } from './chatTypes'
@@ -6,10 +6,8 @@ import { buildLocalApiUrl, getCachedLocalApiBase } from '../../utils/api'
 import { getSubagentModePrompt } from '../../helpers/operationModePromptStorage'
 import { normalizeSubagentModelName } from '../../helpers/subagentModelNames'
 import {
-  getSubagentEnabledTools,
   getSubagentMaxTurns,
   getSubagentReasoningEffort,
-  isOrchestratorEnabled,
   loadSubagentToolSettings,
 } from '../../helpers/subagentToolSettings'
 import { getAllTools } from './toolDefinitions'
@@ -96,20 +94,14 @@ export const resolveSubagentSystemPrompt = (requestedSystemPrompt: unknown): str
   return [defaultSystemPrompt, customSystemPrompt].filter(Boolean).join('\n\n')
 }
 
-/**
- * Names of the tools the subagent may use, as configured in Settings. Mirrors
- * the previous getSubagentToolDefinitions selection but sends names only; the
- * server resolves them to definitions. Always excludes `subagent` (no nesting).
- */
+// Send eligible names only; the server rechecks live host permissions and per-call exclusions.
 const getSubagentToolNames = (orchestratorMode: boolean, requestedTools: unknown): string[] => {
-  if (!isOrchestratorEnabled()) return []
-
+  const allowlist = subagentToolAllowlist(loadSubagentToolSettings())
   const allTools = getAllTools()
-  const saved = new Set(getSubagentEnabledTools())
   const legacy = orchestratorMode && Array.isArray(requestedTools) ? new Set([...requestedTools, 'multi_call', 'repl']) : null
   return allTools
     .filter(tool => tool.enabled && !tool.isMcp && !tool.isCustom && !tool.name.startsWith('mcp__') && !PARENT_ONLY_TOOLS.has(tool.name)
-      && (saved.has('*') || saved.has(tool.name)) && (!legacy || legacy.has(tool.name)))
+      && (!allowlist || allowlist.includes(tool.name)) && (!legacy || legacy.has(tool.name)))
     .map(tool => tool.name)
 }
 

@@ -80,7 +80,7 @@ it('toggles the disclosure and forwards only a transcript row’s tool call ID',
   const rows = [run('transcript', 0, 2), run('no-transcript', 0, 3, { tool_call_id: null })]
   // Run the native button handlers from the element tree; the renderer suite has no DOM.
   function TestProbe() {
-    const [trigger, panel] = SubagentTimeline({ ...props, runs: rows })!.props.children
+    const [trigger, panel] = SubagentTimeline({ ...props, runs: rows })!.props.children.filter(Boolean)
     trigger.props.onClick()
     const details = panel.props.children
     const region = details.type(details.props).props.children[1]
@@ -124,4 +124,12 @@ it.each([false, true])('reads semantic theme colors in the requested mode (dark=
   const accent = theme.colors.composerToggleActiveText[mode]
   expect(html).toContain(`--sat-active:${isDarkMode ? accent : `color-mix(in srgb, ${accent}, ${theme.colors.toolJobsPrimaryText[mode]} 15%)`}`)
   expect(html).toContain(`--sat-issue:${theme.colors.toolJobsErrorText[mode]}`)
+})
+
+it('keeps a voice orchestrator reachable without inventing a child run or tool ID', () => {
+  const open = vi.fn()
+  const html = renderToStaticMarkup(<SubagentTimeline {...props} runs={[]} orchestrator={{ label: 'Orchestrator · selected', open }} />)
+  expect(html).toContain('Orchestrator · selected')
+  expect(html).not.toContain('aria-expanded')
+  expect(props.onOpenTranscript).not.toHaveBeenCalled()
 })

@@ -20,7 +20,7 @@ function previewForCodexLog(value: unknown, maxLength = 1200): string {
 
 // Match the bundled Codex CLI, not the desktop app version. The signed-in
 // catalog at 0.177.1 lists GPT-6.3 Astra. Keep both request identity headers in sync.
-const CODEX_CLIENT_VERSION = '0.177.1'
+export const CODEX_CLIENT_VERSION = '0.177.1'
 const RESPONSES_LITE_HEADER = 'x-openai-internal-codex-responses-lite'
 const RESPONSES_LITE_WIRE_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const MAX_RESPONSES_LITE_SESSIONS = 500
@@ -68,7 +68,7 @@ export class CodexResponsesProvider {
 
   async generate(input: CodexGenerateInput): Promise<CodexGenerateResult> {
     input.signal?.throwIfAborted()
-    const parts = toCodexRequestParts(input.messages, input.tools)
+    const parts = toCodexRequestParts(input.messages, input.tools, input.providerInput.disableHostedTools)
     const requestId = input.runId || input.sessionId || `ygg-codex-${Date.now()}`
     const responsesLite = usesResponsesLite(input.model)
     const wireSessionId = responsesLite ? this.resolveLiteWireSessionId(input.sessionId || requestId) : input.sessionId

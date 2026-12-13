@@ -21,10 +21,8 @@ const settings = {
 
 vi.mock('../../helpers/subagentToolSettings', () => ({
   loadSubagentToolSettings: vi.fn(() => settings),
-  getSubagentEnabledTools: vi.fn(() => settings.enabledTools),
   getSubagentMaxTurns: vi.fn(() => settings.maxTurns),
   getSubagentReasoningEffort: vi.fn(() => settings.reasoningEffort),
-  isOrchestratorEnabled: vi.fn(() => settings.orchestratorEnabled),
 }))
 
 vi.mock('./toolDefinitions', () => ({
@@ -34,6 +32,7 @@ vi.mock('./toolDefinitions', () => ({
     { name: 'bash', enabled: true },
     { name: 'edit_file', enabled: false },
     { name: 'multi_call', enabled: true },
+    { name: 'repl', enabled: true },
     { name: 'subagent', enabled: true },
     { name: 'mcp_manager', enabled: true },
     { name: 'mcp__demo__echo', enabled: true, isMcp: true },
@@ -95,6 +94,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   settings.selectionMode = 'user_managed'
+  settings.enabledTools = ['*']
   settings.defaultProvider = null
   settings.defaultModel = null
   settings.orchestratorEnabled = true
@@ -155,7 +155,7 @@ describe('executeSubagentCall request building', () => {
       autoApprove: false,
       rootPath: '/repo',
     })
-    expect(capturedBody.tools).toEqual(['read_file', 'ripgrep', 'bash', 'multi_call', 'mcp_manager'])
+    expect(capturedBody.tools).toEqual(['read_file', 'ripgrep', 'bash', 'multi_call', 'repl', 'mcp_manager'])
     expect(capturedBody.temperature).toBe(0.5)
   })
 
@@ -186,7 +186,7 @@ describe('executeSubagentCall request building', () => {
       baseContext()
     )
 
-    expect(capturedBody.tools).toEqual(['bash', 'multi_call', 'mcp_manager'])
+    expect(capturedBody.tools).toEqual(['bash', 'multi_call', 'repl', 'mcp_manager'])
   })
 
   it('returns [] tools when the orchestrator is disabled', async () => {
@@ -202,6 +202,22 @@ describe('executeSubagentCall request building', () => {
 
     await executeSubagentCall({ id: 'c', arguments: { prompt: 'x' } }, baseContext())
     expect(capturedBody.tools).toEqual([])
+  })
+
+  it('applies the saved child tool list only in User managed and forwards per-call exclusions', async () => {
+    settings.enabledTools = ['read_file']
+    const requests: any[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)))
+      return sseResponse([ev({ type: 'complete', result: 'ok' })])
+    }))
+    const call = { id: 'child', arguments: { prompt: 'Scout', excludeTools: ['bash'] } }
+    await executeSubagentCall(call, baseContext())
+    settings.selectionMode = 'model_managed'
+    await executeSubagentCall(call, baseContext())
+    expect(requests[0].tools).toEqual(['read_file'])
+    expect(requests[1].tools).toEqual(['read_file', 'ripgrep', 'bash', 'multi_call', 'repl', 'mcp_manager'])
+    expect(requests[1].excludeTools).toEqual(['bash'])
   })
 
   it('ignores saved manual routing for a model-managed calling provider', async () => {

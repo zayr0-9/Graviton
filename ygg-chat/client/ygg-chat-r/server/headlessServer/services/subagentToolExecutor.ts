@@ -1,6 +1,6 @@
 import { resolveProviderRoute } from './providerRouter.js'
 import { assertSubagentAllowed, delegationProvider, selectionError, type SubagentCatalog } from './subagentCatalog.js'
-import { PARENT_ONLY_TOOLS } from '../../../../../shared/hostSubagentPreferences.js'
+import { PARENT_ONLY_TOOLS, subagentToolAllowlist } from '../../../../../shared/hostSubagentPreferences.js'
 import { DEFAULT_OPENROUTER_BYOK_MODEL } from '../providers/hyperRouterOpenRouterProvider.js'
 import { DEFAULT_DEEPSEEK_MODEL } from '../providers/hyperRouterDeepSeekProvider.js'
 import { randomUUID } from 'node:crypto'
@@ -130,10 +130,7 @@ async function buildAgentDefinitionParts(
 }
 
 function childTools(context: ToolExecutionContext, ...restrictions: (string[] | undefined)[]) {
-  const defaults = context.subagentDefaults
-  if (defaults?.orchestratorEnabled === false) return []
-  const saved = defaults?.enabledTools
-  const lists = [saved?.includes('*') ? undefined : saved, ...restrictions,
+  const lists = [subagentToolAllowlist(context.subagentDefaults), ...restrictions,
     context.allowedToolNames && [...context.allowedToolNames]].filter((list): list is string[] => list !== undefined)
   return lists[0]?.filter(name => !PARENT_ONLY_TOOLS.has(name) && lists.every(list => list.includes(name)))
 }
@@ -585,6 +582,8 @@ export function createSubagentManagerExecutor(deps: {
   catalog?: SubagentCatalog
   /** Trusted main-chat watcher registration; omitted for legacy blocking callers. */
   registerWait?: RegisterSubagentWait
+  /** Voice orchestrators want detached results even when the model forgets to wait. */
+  autoWatch?: (context: ToolExecutionContext) => boolean
 }): ToolExecutor {
   return async (toolCall, context) => {
     if (toolCall.name !== 'subagent_manager') return deps.leafExecutor(toolCall, context)
@@ -597,7 +596,20 @@ export function createSubagentManagerExecutor(deps: {
         if (!deps.catalog) selectionError('catalog_unavailable', 'Provider discovery is unavailable.')
         return deps.catalog.discover(args, context)
       case 'spawn':
-        return managerSpawn(deps.runner, toolCall, context, args, deps.catalog)
+      case 'resume': {
+        const result = action === 'spawn' ? await managerSpawn(deps.runner, toolCall, context, args, deps.catalog)
+          : await managerResume(deps.runner, context, args)
+        if (result.status === 'running' && result.handle && deps.registerWait && deps.autoWatch?.(context)) {
+          try {
+            const registration = await managerWait(deps.runner, context, { handle: result.handle }, deps.registerWait, toolCall.id)
+            if (registration.autoResume) result.message = 'Completion delivery is already registered. Report the outcome to voice when received.'
+          } catch {
+            // A registration failure must not turn a successful spawn into a retry.
+            result.message = 'Agent started, but automatic delivery failed. Use wait or status with this handle.'
+          }
+        }
+        return result
+      }
       case 'list':
         return managerList(deps.runner, context, args)
       case 'status':
@@ -608,8 +620,6 @@ export function createSubagentManagerExecutor(deps: {
         return managerSend(deps.runner, context, args)
       case 'cancel':
         return managerCancel(deps.runner, context, args)
-      case 'resume':
-        return managerResume(deps.runner, context, args)
       default:
         throw new Error(
           `subagent_manager: unknown action "${action || '(missing)'}". Use providers | search_models | spawn | list | status | wait | send | cancel | resume.`

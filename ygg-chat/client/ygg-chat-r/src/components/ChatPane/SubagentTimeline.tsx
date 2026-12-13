@@ -6,6 +6,7 @@ import './subagentTimeline.css'
 
 interface SubagentTimelineProps {
   runs: readonly SubagentRunRow[]
+  orchestrator?: { label: string; open: () => void }
   onOpenTranscript: (toolCallId: string) => void
   theme?: CustomChatTheme
   isDarkMode: boolean
@@ -181,10 +182,10 @@ function TimelineDetails({ runs, onOpenTranscript }: Pick<SubagentTimelineProps,
   )
 }
 
-export function SubagentTimeline({ runs, onOpenTranscript, theme, isDarkMode }: SubagentTimelineProps) {
+export function SubagentTimeline({ runs, orchestrator, onOpenTranscript, theme, isDarkMode }: SubagentTimelineProps) {
   const [expanded, setExpanded] = useState(false)
   const panelId = useId()
-  if (!runs.length) return null
+  if (!runs.length && !orchestrator) return null
 
   let active = 0, completed = 0, issues = 0, unknown = 0
   for (const run of runs) {
@@ -196,7 +197,12 @@ export function SubagentTimeline({ runs, onOpenTranscript, theme, isDarkMode }: 
 
   return (
     <div className='subagent-timeline w-full min-w-0 rounded-[16px] px-2 py-1' data-dark={isDarkMode} style={theme ? timelineTheme(theme, isDarkMode) : undefined}>
-      <button
+      {orchestrator && <button type='button' onClick={orchestrator.open}
+        className='subagent-timeline-control flex min-h-7 w-full items-center gap-2 rounded-lg px-1 text-left text-xs font-medium'>
+        <ChartGantt size={15} aria-hidden='true' /><span className='min-w-0 truncate'>{orchestrator.label}</span>
+        <ChevronRight size={15} className='ml-auto' aria-hidden='true' />
+      </button>}
+      {runs.length > 0 && <button
         type='button'
         aria-expanded={expanded}
         aria-controls={panelId}
@@ -212,7 +218,7 @@ export function SubagentTimeline({ runs, onOpenTranscript, theme, isDarkMode }: 
           {unknown > 0 && <span className='whitespace-nowrap'>{unknown} unknown</span>}
         </span>
         <ChevronDown size={14} className='subagent-timeline-chevron ml-auto shrink-0' aria-hidden='true' />
-      </button>
+      </button>}
       <div id={panelId} className='pt-1' hidden={!expanded}>
         {expanded && <TimelineDetails runs={runs} onOpenTranscript={onOpenTranscript} />}
       </div>

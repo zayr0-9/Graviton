@@ -275,6 +275,7 @@ export function useSubagentLiveStream(
 // ── Modal ───────────────────────────────────────────────────────────────────
 
 interface SubagentTranscriptModalProps {
+  orchestrator?: { content: React.ReactNode; active: boolean }
   /** The provider tool_call id whose run(s) to show; null closes the modal. */
   toolCallId: string | null
   onClose: () => void
@@ -285,12 +286,12 @@ interface SubagentTranscriptModalProps {
  * a tool card's "View transcript" button is clicked. Portals to <body> so it
  * escapes any transform/overflow container (mirrors ImageModal).
  */
-export const SubagentTranscriptModal: React.FC<SubagentTranscriptModalProps> = ({ toolCallId, onClose }) => {
+export const SubagentTranscriptModal: React.FC<SubagentTranscriptModalProps> = ({ toolCallId, orchestrator, onClose }) => {
   const { data, isLoading, isError, error } = useSubagentByToolCall(toolCallId)
   const runs = data?.runs ?? []
   const streamId = data?.streamId ?? null
-  const anyRunning = runs.some(run => run.status === 'running')
-  const isOpen = Boolean(toolCallId)
+  const anyRunning = orchestrator?.active ?? runs.some(run => run.status === 'running')
+  const isOpen = Boolean(toolCallId || orchestrator)
   // Subscribe to the child stream only while a run is actually running (the hook
   // no-ops otherwise). Re-targets automatically when streamId changes on resume.
   const live = useSubagentLiveStream(toolCallId, streamId, anyRunning && isOpen)
@@ -365,7 +366,7 @@ export const SubagentTranscriptModal: React.FC<SubagentTranscriptModalProps> = (
         <header className='flex shrink-0 items-center justify-between gap-3 px-3 pb-2 pt-1'>
           <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1'>
             <h2 id={titleId} className='text-base font-semibold sm:text-lg'>
-              Subagent transcript{runs.length > 1 ? ` (${runs.length})` : ''}
+              {orchestrator ? 'Orchestrator transcript' : 'Subagent transcript'}{runs.length > 1 ? ` (${runs.length})` : ''}
             </h2>
             {anyRunning && (
               <span
@@ -395,6 +396,7 @@ export const SubagentTranscriptModal: React.FC<SubagentTranscriptModalProps> = (
         <div role='region' aria-label='Transcript messages' tabIndex={0}
           className='thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-2xl px-1 pb-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-current'
           style={{ '--thin-scrollbar-thumb': mutedText, '--thin-scrollbar-thumb-hover': primaryText ?? 'currentColor' } as CSSProperties}>
+          {orchestrator ? orchestrator.content : <>
           {isLoading && (
             <div role='status' className='px-3 py-4 text-sm' style={{ color: mutedText }}>
               Loading transcript…
@@ -412,6 +414,7 @@ export const SubagentTranscriptModal: React.FC<SubagentTranscriptModalProps> = (
             </div>
           )}
           {!isLoading && !isError && runs.length > 0 && <SubagentTranscript runs={runs} live={live} mutedTextColor={mutedText} />}
+          </>}
         </div>
       </motion.div>
     </div>,

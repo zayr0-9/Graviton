@@ -21,6 +21,7 @@ import type { OperationMode } from '../../../../../shared/operationModeToolPolic
 import type { ClarifyDecision, DecisionBroker, OperationModeUpgradeDecision, PermissionDecision } from './decisionBroker.js'
 import type { ChatHookSession } from './chatHookService.js'
 import { toToolResultContent, type ToolExecutionContext, type ToolExecutor } from './toolLoopService.js'
+import { reportTool } from './voiceContext.js'
 import { claudeGravitonToolName, gravitonResultText, gravitonToolName, type GravitonToolCall, type GravitonToolDefinition, type GravitonToolOutcome } from './claudeGravitonTools.js'
 import { requiresAgentMode } from '../../../../../shared/operationModeToolPolicy.js'
 import type { BranchContextStatus } from './contextStatusTool.js'
@@ -565,6 +566,7 @@ export class ClaudeSessionService {
     /** Native plan mode, shared with the orchestrator; ExitPlanMode approval turns it off and, unless
      *  Allow all is on, sets `auto` so the rest of the run and a queued successor use auto mode. */
     planControl?: { active: boolean; auto?: boolean }
+    voice?: () => import('./voiceSession.js').VoiceSession | undefined
     /** Receives the run's background-task control once Claude starts; returns the unbind. */
     bindTasks?: (control: ClaudeTaskControl) => () => void
   }): Promise<any> {
@@ -592,7 +594,10 @@ export class ClaudeSessionService {
     const permissionMode = request.claudePlanMode === true ? 'plan' : request.claudePermissionMode === 'auto' ? 'auto' : 'default'
     const liveSettings: ClaudeWarmSettings = { model: request.modelName, effort: selectedEffort ?? null, ultracode: request.claudeUltracode === true }
     const gravitonTools = this.deps.gravitonTools ?? null
-    const availableGravitonTools = () => this.gravitonAvailable().filter(tool => tool.name !== 'revise_transcript' || input.reviseTranscript)
+    const availableGravitonTools = () => {
+      const tools = this.gravitonAvailable().filter(tool => tool.name !== 'revise_transcript' || input.reviseTranscript)
+      return input.voice?.() ? [...tools, reportTool] : tools
+    }
     const systemPromptAppend = [formatUserDisplayNamePrompt(request.userDisplayName),
       gravitonTools && getDelegationPriorities(),
       gravitonTools && 'For Graviton children, check subagent_manager providers and search_models. Omit routing arguments in user_managed. In model_managed an omitted provider means Claude: use claude_bridge for Claude or explicitly choose a permitted Graviton provider. Prefer shared repl variables for Graviton child handoffs. Use synchronous exec for stored data or async:true with await tools.call for dependent read_file, glob and ripgrep calls; return JSON into assign.'
@@ -908,7 +913,7 @@ export class ClaudeSessionService {
       const tool = gravitonToolName(name)
       if (!tool) return null
       if (tool === 'revise_transcript' && !input.reviseTranscript) return 'Start a new user turn with /revise followed by your request.'
-      if (!gravitonTools || !this.gravitonAvailable().some(entry => entry.name === tool)) {
+      if (!gravitonTools || !availableGravitonTools().some(entry => entry.name === tool)) {
         return `The Graviton tool "${tool}" is turned off in Graviton's Settings → Tools, or not available on this host.`
       }
       return planState.active && requiresAgentMode({ name: tool, arguments: args }, 'plan')
@@ -916,6 +921,10 @@ export class ClaudeSessionService {
     }
     hooks.PreToolUse = [...(hooks.PreToolUse ?? []), { hooks: [async hook => {
       if (hook.hook_event_name !== 'PreToolUse') return {}
+      if (!hook.agent_id && gravitonToolName(hook.tool_name) !== reportTool.name && input.voice?.()?.progress.boundary()) {
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+          permissionDecisionReason: 'Call mcp__graviton__report_progress with the latest confirmed results before continuing.' } }
+      }
       const reason = gravitonDenial(hook.tool_name, hook.tool_input) ?? await editDenial(hook.tool_name, hook.tool_input as Record<string, unknown> | undefined)
       if (!reason) return {}
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }
@@ -1084,7 +1093,7 @@ export class ClaudeSessionService {
           timeoutMs: request.toolTimeoutMs, bashTimeoutMs: request.bashTimeoutMs,
           subagentDefaults: request.subagentDefaults, subagentReasoningEffort: request.subagentReasoningEffort,
           subagentSystemPrompt: request.subagentModePrompt ?? null, contextDirectories: request.contextDirectories ?? null,
-          allowedToolNames: new Set(this.gravitonAvailable().map(tool => tool.name)),
+          allowedToolNames: new Set(availableGravitonTools().map(tool => tool.name)),
           nestedExecutor: async (nestedCall, context) => {
             const denial = gravitonDenial(claudeGravitonToolName(nestedCall.name), nestedCall.arguments)
             if (denial) throw new Error(denial)
@@ -1519,6 +1528,7 @@ export class ClaudeSessionService {
           event.subtype === 'task_updated' || event.subtype === 'task_notification')) {
           trackProgress(event)
           trackTask(event)
+          if (event.subtype === 'task_notification') input.voice?.()?.child(`claude:${event.task_id}`, event.status)
         } else if (event.type === 'stream_event') {
           const frame = event.event
           if (frame.type === 'message_start') {
