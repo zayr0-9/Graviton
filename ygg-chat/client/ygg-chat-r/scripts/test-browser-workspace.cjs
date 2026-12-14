@@ -158,6 +158,7 @@ if (!process.versions.electron) {
       host.post('/api/voice/events', (_req, res) => {
         res.type('text/event-stream'); voiceStream = res
         voiceEvent({ type: 'ready', segment: 's', entries: [] })
+        voiceEvent({ type: 'executor', working: Boolean(run) })
         voiceEvent({ type: 'entry', entry: { kind: 'start', segment: 's', anchor: 'base', id: 'start', text: 'Voice started' } })
         if (run) voiceEvent({ type: 'entry', entry: { kind: 'run', segment: 's', anchor: 'spoken', id: 'adopted', text: 'Same agent', streamId: run.streamId } })
       })
@@ -303,6 +304,7 @@ if (!process.versions.electron) {
         }
         const receipt = { status: 'accepted', epoch, operationId: body.operationId, conversationId: 'c1', streamId: body.streamId, lineageId: 'main', parentId: 'base', disposition: 'started' }
         receipts.set(body.operationId, receipt); res.json(receipt)
+        voiceEvent({ type: 'executor', working: true })
         rows.push({ ...row('spoken', 'user', body.content, 'base'), lineage_id: 'main' })
         publish({ type: 'started', operation: 'send', conversationId: 'c1', parentId: 'spoken', lineageId: 'main', provider: body.provider, modelName: body.modelName, streamId: body.streamId })
         publish({ type: 'user_message_persisted', message: rows.at(-1), lineageId: 'main' })
@@ -454,6 +456,10 @@ if (!process.versions.electron) {
       }
       await phone.webContents.executeJavaScript(`
         // Real Web Audio analyser + generated signal. No capture, hardware output or provider.
+        // Use Chromium's silent sink to keep both graph clocks advancing without a hardware output device.
+        window.AudioContext = class extends AudioContext {
+          constructor(options) { super({ ...options, sinkId: { type: 'none' } }) }
+        }
         window.sourceAudio = new AudioContext()
         window.volumeNode = sourceAudio.createGain()
         volumeNode.gain.value = 0
@@ -515,6 +521,13 @@ if (!process.versions.electron) {
         await wait(phone, `localStorage.getItem('voice:noiseFiltering') === '${value}'`, 'Noise filter was not saved')
       }
       await settings()
+      await wait(phone, `(() => {
+        const timeout = document.querySelector('#voice-idle-timeout')
+        return timeout?.value === '5' && timeout.labels[0].textContent.includes('Auto-end voice call') &&
+          [...timeout.options].map(o => Number(o.value)).sort((a,b) => a-b).join() === '0,1,3,5,10,15,30' &&
+          timeout.querySelector('option[value="0"]').textContent === 'Never'
+      })()`, 'Incorrect voice auto-end default or choices')
+      await choose('idle-timeout', '1')
       if (await phone.webContents.executeJavaScript('voiceTracks.length')) throw new Error('Settings activated capture without a click')
       await choose('input', 'desk'); await choose('output', 'phones')
       await click(phone, '[aria-label="Test microphone"]')
@@ -546,7 +559,7 @@ if (!process.versions.electron) {
       await phone.webContents.executeJavaScript('volumeNode.gain.value = 0')
       await wait(phone, `${level} === 0 && document.body.innerText.includes('Mic cut')`, 'Meter did not return to silence')
       await settings()
-      await wait(phone, `document.querySelector('#voice-noise-filter').value === '80'`, 'Noise setting lost across reopen')
+      await wait(phone, `document.querySelector('#voice-noise-filter').value === '80' && document.querySelector('#voice-idle-timeout').value === '1'`, 'Voice settings lost across reopen')
       await phone.webContents.executeJavaScript(`window.previousSender = senderTrack; true`)
       await filter(20)
       await click(phone, 'section[aria-label="Voice"] button')
@@ -615,6 +628,22 @@ if (!process.versions.electron) {
       await click(phone, '.subagent-timeline-control')
       await wait(phone, `document.querySelector('[aria-label="Close subagent transcript"]')?.closest('[role="dialog"]')?.innerText.includes('Orchestrator transcript')`, 'Missing orchestrator viewer')
       await click(phone, '[aria-label="Close subagent transcript"]')
+      // Jump the monotonic clock only after testing settings. Animations use
+      // requestAnimationFrame timestamps, which are independent of this override.
+      const advanceIdle = ms => phone.webContents.executeJavaScript(`(() => {
+        const now = performance.now.bind(performance)
+        performance.now = () => now() + ${ms}
+      })()`)
+      const stay = `[...document.querySelectorAll('button')].find(el => el.textContent === 'Stay connected')`
+      const reachWarning = async id => {
+        await advanceIdle(32000)
+        // A real turn boundary re-evaluates the monotonic deadline. Even a long
+        // assistant reply must preserve, not consume or reset, the idle budget.
+        await wireTurn('created', 'assistant', id)
+        await advanceIdle(90000)
+        await wireTurn('done', 'assistant', id)
+        await wait(phone, `!!${stay}`, 'Assistant speech did not preserve the remaining idle countdown')
+      }
       for (const dark of [false, true]) {
         await phone.webContents.executeJavaScript(`document.documentElement.classList.toggle('dark', ${dark});
           localStorage.setItem('chat:customThemeEnabled', 'true');
@@ -675,6 +704,24 @@ if (!process.versions.electron) {
         })()`, 'Voice settings contrast or reachability failed')
         await closeSettings()
       }
+      for (const dark of [false, true]) {
+        await phone.webContents.executeJavaScript(`document.documentElement.classList.toggle('dark', ${dark})`)
+        await reachWarning(`reply-${dark}`)
+        await wait(phone, `(() => {
+          const button = ${stay}
+          const timer = document.querySelector('[role="timer"]')
+          if (!button || !timer?.textContent.includes('Voice call ends in') || timer.getBoundingClientRect().right > innerWidth) return false
+          const css = getComputedStyle(button), rect = button.getBoundingClientRect()
+          return css.color === '${dark ? 'rgb(193, 210, 227)' : 'rgb(35, 69, 103)'}' && css.backgroundColor === '${dark ? 'rgb(26, 36, 48)' : 'rgb(255, 255, 255)'}' && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+        })()`, 'Voice countdown missing or unreadable on the compact composer')
+        if (!dark) await phone.webContents.executeJavaScript(`${stay}.click()`)
+        else {
+          await phone.webContents.executeJavaScript('delete performance.now')
+          voiceEvent({ type: 'partial', role: 'user', text: 'Still here' })
+        }
+        await wait(phone, `!${stay} && fakeMic.enabled`, 'Stay connected or user speech did not reset auto-end')
+        if (dark) voiceEvent({ type: 'partial', role: 'user', text: '' })
+      }
       voiceEvent({ type: 'delegate', text: '/blocked', id: 'blocked-command' })
       await wait(phone, `document.body.innerText.includes('Handoff not confirmed')`, 'Rejected handoff was invisible in the transcript')
       await click(phone, '[aria-label="Dismiss voice error"]')
@@ -719,7 +766,23 @@ if (!process.versions.electron) {
         await phone.webContents.executeJavaScript(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`)
         await wait(phone, `fakeMic.readyState === 'ended' && senderTrack.readyState === 'ended' && played.srcObject === null`, 'Backgrounded phone retained audio')
         console.log('PASS blocked playback recovery, muted until tap, background releases both tracks')
-      } else await click(phone, 'button[aria-label="End voice call"]')
+      } else {
+        // The reattached executor protects this call until its final status. Leave
+        // the chat stream visible so we can detect accidental Stop generation.
+        await advanceIdle(90000)
+        voiceEvent({ type: 'executor', working: false })
+        entry('idle', 'progress', 'Agent finished.')
+        await wait(phone, `document.body.innerText.includes('Agent finished.') && fakeMic.enabled && !${stay}`, 'Busy time counted as idle')
+        await click(phone, mute)
+        await reachWarning('muted-reply')
+        await wait(phone, `!!${stay} && !fakeMic.enabled`, 'No idle warning while muted')
+        await advanceIdle(31000)
+        await wait(phone, `fakeMic.readyState === 'ended' && senderTrack.readyState === 'ended' && played.srcObject === null && !${stay} && !!document.querySelector('[aria-label="Stop generation"]')`, 'Auto-end did not release only the voice session')
+        for (let i = 0; voiceStops < 2 && i < 40; i++) await new Promise(resolve => setTimeout(resolve, 25))
+        if (voiceStops !== 2 || [...unexpected].some(path => path.endsWith('/abort'))) throw new Error('Wrong auto-end stop target or count')
+        await phone.webContents.executeJavaScript('delete performance.now')
+        console.log('PASS voice auto-end: countdown, Stay connected, speech, executor pause, muted expiry and voice-only cleanup')
+      }
       await wait(phone, `fakeMic.readyState === 'ended' && document.body.innerText.includes('Agent partial reply')`, 'Hanging up a second time lost the saved turn')
       if (executions !== 1 || voiceStarts !== 2) throw new Error('Re-entry duplicated work')
       await wait(phone, `!!document.querySelector('[aria-label="Branch voice message"]')`, 'History lost first voice branch action')

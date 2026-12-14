@@ -91,6 +91,7 @@ it('hands off an active stream, isolates siblings, pushes quiet reports and leav
   call.listen(event => updates.push(event))
   await Promise.resolve(); socket.emit('open')
   expect(sessions.bound('run')).toBe(call)
+  expect(updates[1]).toEqual({ type: 'executor', working: true })
   expect(sessions.bound('other')).toBeUndefined()
   for (const id of ['m', 'new', 'new']) sessions.observe('c', 'l', 'run', { type: 'assistant_message_persisted', message: { id, role: 'assistant' } })
   expect(updates.filter(e => e.entry?.kind === 'hidden').map(e => e.entry.anchor)).toEqual(['new'])
@@ -113,10 +114,36 @@ it('hands off an active stream, isolates siblings, pushes quiet reports and leav
   expect(updates.filter(e => e.entry?.kind === 'handoff').map(e => e.entry.text)).toEqual(['Kept in voice. Nothing was sent to the execution agent.'])
   expect(JSON.parse(socket.send.mock.calls.at(-1)![0])).toMatchObject({ delegation_item_id: 'd', channel: 'speakable',
     content: [{ text: expect.stringContaining('42 tests passed.') }] })
+  expect(updates.filter(e => e.type === 'executor')).toEqual([{ type: 'executor', working: true }])
   call.stop(); call.stop()
   expect(sessions.bound('run')).toBeUndefined()
   expect(socket.close).toHaveBeenCalledOnce()
   expect(updates.at(-1).type).toBe('closed')
+})
+
+it('pauses auto-end only for live executor runs on the call branch, until the last terminal event', async () => {
+  const socket = Object.assign(new EventEmitter(), { readyState: 1, send: vi.fn(), close: vi.fn() })
+  const sessions = new VoiceSessions({ snapshot: () => ({ head: 'm', path: [{ id: 'm' }] }),
+    history: () => ({ entries: [{ kind: 'run', streamId: 'historical' }] }), active: () => [], hasHistory: () => false,
+    head: () => 'm', begin: vi.fn(), append: vi.fn() } as any)
+  const call = sessions.start(start)
+  vi.stubGlobal('fetch', async () => new Response('v=answer', { headers: { location: '/calls/rtc_test' } }))
+  await call.prepare(start, { generate: vi.fn() } as any)
+  ;(call as any).connect = async () => socket
+  const working: boolean[] = []
+  call.listen(event => { if (event.type === 'executor') working.push(event.working) })
+  await Promise.resolve(); socket.emit('open')
+  const started = { type: 'started', modelName: 'selected' } as const
+  sessions.observe('c', 'other', 'sibling', started as any)
+  expect(working).toEqual([false])
+  sessions.observe('c', 'l', 'first', started as any)
+  sessions.observe('c', 'l', 'second', started as any)
+  sessions.observe('c', 'l', 'first', { type: 'complete', message: { content: 'Done' } } as any)
+  sessions.observe('c', 'l', 'second', { type: 'error', error: 'Retrying', terminal: false })
+  expect(working).toEqual([false, true])
+  sessions.observe('c', 'l', 'second', { type: 'error', error: 'Stopped', terminal: true })
+  expect(working).toEqual([false, true, false])
+  call.stop()
 })
 
 it('requests a report only after changed work and at most once per burst', () => {

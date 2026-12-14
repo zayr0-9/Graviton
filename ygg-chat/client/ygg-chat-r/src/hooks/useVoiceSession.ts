@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { VoiceEntry, VoiceScope } from '../../../../shared/voice'
 import { VoiceCall } from '../features/chats/voiceCall'
 import { stopOnMobileHide, type VoiceDevice } from '../features/chats/voiceAudio'
+import { readVoiceIdleMinutes, saveVoiceIdleMinutes, type VoiceIdleMinutes } from '../features/chats/voiceIdleTimeout'
 import type { VoiceInput } from '../features/chats/voiceInput'
 import type { VoiceFeedback } from '../features/chats/voiceTurnMonitor'
 import { localApi } from '../utils/api'
@@ -16,6 +17,8 @@ export function useVoiceSession(scope: VoiceScope, path: readonly string[], avai
   const [error, setError] = useState('')
   const [microphone, setMicrophone] = useState<VoiceInput | null>(null)
   const [muted, setMuted] = useState(false)
+  const [idleMinutes, setIdleMinutes] = useState(readVoiceIdleMinutes)
+  const [idleWarning, setIdleWarning] = useState<number | null>(null)
   const [playbackBlocked, setPlaybackBlocked] = useState(false)
   const [feedback, setFeedback] = useState<VoiceFeedback>('')
   const [history, setHistory] = useState({ key, entries: empty })
@@ -93,9 +96,16 @@ export function useVoiceSession(scope: VoiceScope, path: readonly string[], avai
       }
     }, mic => { if (call.current === live) setMicrophone(mic) },
     status => { if (call.current === live) setFeedback(status) },
-    blocked => { if (call.current === live) setPlaybackBlocked(blocked) })
+    blocked => { if (call.current === live) setPlaybackBlocked(blocked) },
+    seconds => { if (call.current === live) setIdleWarning(seconds) }, idleMinutes)
     call.current = live
     void live.run({ ...scope, provider, modelName, anchor: path.at(-1) ?? null })
+  }
+
+  function changeIdleMinutes(minutes: VoiceIdleMinutes) {
+    setIdleMinutes(minutes)
+    call.current?.setIdleMinutes(minutes)
+    saveVoiceIdleMinutes(minutes)
   }
 
   const projection = useMemo(() => {
@@ -114,6 +124,7 @@ export function useVoiceSession(scope: VoiceScope, path: readonly string[], avai
   return { state, active, start, stop: () => call.current?.end(), error, setError, segment, ...projection,
     muted, toggleMute: () => { if (call.current) setMuted(call.current.toggleMute()) },
     playbackBlocked, resumeAudio: () => void call.current?.playReply(),
+    idleMinutes, changeIdleMinutes, idleWarning, stayConnected: () => call.current?.stayConnected(),
     microphone, feedback, changeDevice: async (kind: VoiceDevice, id: string) => { await call.current?.changeDevice(kind, id) },
     partial, delegate, preview, setPreview, available, spoken }
 }

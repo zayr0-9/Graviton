@@ -70,7 +70,7 @@ export function VoiceStatus({ voice }: { voice: ReturnType<typeof useVoiceSessio
   const { color, secondaryStyle } = useAgentCardTheme()
   if (!voice.error && voice.state === 'idle') return null
   const text = { idle: '', preparing: 'Preparing voice…', reconnecting: 'Reconnecting voice…', live: 'Voice active' }[voice.state]
-  return <div className='mx-3 flex min-h-7 items-center gap-2 text-sm text-neutral-800 dark:text-neutral-100' style={{ color: color('toolJobsPrimaryText') }}>
+  return <div className='mx-3 flex min-h-7 flex-wrap items-center gap-2 text-sm text-neutral-800 dark:text-neutral-100' style={{ color: color('toolJobsPrimaryText') }}>
     {voice.playbackBlocked ? <button type='button' className='min-h-11 rounded-xl bg-black/10 px-3 font-medium dark:bg-white/15'
       style={secondaryStyle}
       onClick={voice.resumeAudio}>{voice.muted ? 'Tap to enable audio' : 'Tap to enable audio and mic'}</button>
@@ -79,6 +79,12 @@ export function VoiceStatus({ voice }: { voice: ReturnType<typeof useVoiceSessio
     {voice.muted && <span role='status'>Microphone muted</span>}
     <span role='status' className={voice.microphone && !voice.error ? 'sr-only' : undefined}>{voice.error || text}</span>
     {voice.error && <button type='button' aria-label='Dismiss voice error' onClick={() => voice.setError('')}><X size={16} /></button>}
+    {voice.idleWarning !== null && <div className='flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-1'>
+      <span role='status' className='sr-only'>Voice call will end soon due to inactivity.</span>
+      <span role='timer' className='tabular-nums'>Voice call ends in {voice.idleWarning}s</span>
+      <button type='button' className='min-h-11 rounded-xl bg-black/10 px-3 font-medium hover:opacity-80 focus-visible:outline-2 dark:bg-white/15'
+        style={secondaryStyle} onClick={voice.stayConnected}>Stay connected</button>
+    </div>}
   </div>
 }
 

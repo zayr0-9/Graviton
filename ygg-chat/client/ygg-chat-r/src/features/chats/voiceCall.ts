@@ -2,6 +2,7 @@ import type { VoiceStart, VoiceUpdate } from '../../../../../shared/voice'
 import { newClientId } from '../../helpers/clientId'
 import { buildLocalApiUrl, localApi } from '../../utils/api'
 import { routeVoiceOutput, voiceDevice, type VoiceDevice } from './voiceAudio'
+import { readVoiceIdleMinutes, VoiceIdleTimeout, type VoiceIdleMinutes } from './voiceIdleTimeout'
 import { createVoiceInput, type VoiceInput } from './voiceInput'
 import { VoiceTurnMonitor, type VoiceFeedback } from './voiceTurnMonitor'
 
@@ -26,10 +27,18 @@ export class VoiceCall {
   private opened = false
   private remoteReady = false
   private readonly seen = new Set<string>()
+  private readonly idle: VoiceIdleTimeout
   constructor(private readonly receive: (event: VoiceUpdate) => void,
     private readonly showMic: (mic: VoiceInput | null) => void,
     private readonly feedback: (status: VoiceFeedback) => void = () => {},
-    private readonly playbackBlocked: (blocked: boolean) => void = () => {}) {}
+    private readonly playbackBlocked: (blocked: boolean) => void = () => {},
+    showIdleWarning: (seconds: number | null) => void = () => {},
+    idleMinutes = readVoiceIdleMinutes()) {
+    this.idle = new VoiceIdleTimeout(idleMinutes, showIdleWarning, () => this.end())
+  }
+
+  setIdleMinutes(minutes: VoiceIdleMinutes) { this.idle.setMinutes(minutes) }
+  stayConnected() { this.idle.reset() }
 
   // A reconnect, playback retry or device swap must never undo the user's mute.
   private syncMic() {
@@ -90,6 +99,7 @@ export class VoiceCall {
 
   private setConnected(connected: boolean) {
     this.connected = connected
+    this.idle.setConnected(connected)
     this.monitor = connected ? new VoiceTurnMonitor(cue => {
       if (this.channel?.readyState !== 'open') return
       try { this.channel.send(cue) } catch { this.feedback('No reply yet. Try speaking again.') }
@@ -139,10 +149,13 @@ export class VoiceCall {
       // Read lifecycle signals only. Host sideband remains the sole source of
       // transcript commits and agent delegations, even when both paths echo events.
       channel.onmessage = ({ data }) => {
-        if (!this.monitor || typeof data !== 'string' || data.length > 65536) return
+        if (signal.aborted || typeof data !== 'string' || data.length > 65536) return
         let event
         try { event = JSON.parse(data) } catch { return }
-        if (typeof event?.type === 'string') this.monitor.event(event, performance.now())
+        if (typeof event?.type === 'string') {
+          this.idle.turn(event)
+          this.monitor?.event(event, performance.now())
+        }
       }
       const ready = () => {
         if (!signal.aborted && this.remoteReady && channel.readyState === 'open' && peer.connectionState !== 'disconnected' && !this.connected) {
@@ -158,6 +171,7 @@ export class VoiceCall {
         if (peer.connectionState === 'failed' || peer.connectionState === 'closed') this.end('Voice connection lost.')
         if (peer.connectionState === 'disconnected') {
           this.setConnected(false)
+          this.idle.resetAssistantTurn()
           this.receive({ type: 'connection', reconnecting: true })
           this.disconnectTimer = setTimeout(() => this.end('Voice connection lost.'), 10000)
         } else if (peer.connectionState === 'connected') ready()
@@ -205,6 +219,8 @@ export class VoiceCall {
           if (!line.startsWith('data: ') || signal.aborted) continue
           const event: VoiceUpdate = JSON.parse(line.slice(6))
           if (event.type === 'closed') { this.end(event.error); return }
+          this.idle.update(event)
+          if (event.type === 'executor') continue
           if (event.type === 'delegate') {
             if (!this.connected || this.seen.has(event.id)) continue
             this.seen.add(event.id)
@@ -236,6 +252,7 @@ export class VoiceCall {
   end(error?: string) {
     if (this.controller.signal.aborted) return
     this.controller.abort()
+    this.idle.dispose()
     clearTimeout(this.disconnectTimer)
     clearTimeout(this.deadline)
     this.setConnected(false)

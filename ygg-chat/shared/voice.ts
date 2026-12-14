@@ -20,6 +20,7 @@ export type VoiceUpdate =
   | { type: 'entry'; entry: VoiceEntry }
   | { type: 'partial'; role: 'user' | 'assistant'; text: string }
   | { type: 'delegate'; id: string; text: string }
+  | { type: 'executor'; working: boolean }
   | { type: 'connection'; reconnecting: boolean }
   | { type: 'closed'; error?: string }
 

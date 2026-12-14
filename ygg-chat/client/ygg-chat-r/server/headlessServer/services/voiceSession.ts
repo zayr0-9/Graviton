@@ -226,6 +226,8 @@ export class VoiceSession {
             this.active = true
             this.changed()
             sink({ type: 'ready', segment: this.id, entries: history.entries })
+            // Transcript run entries outlive their streams. Only live work pauses voice auto-end.
+            sink({ type: 'executor', working: this.runs.size > 0 })
             this.entry('start', 'Voice started')
             for (const [id, model] of this.runs) this.entry('run', model, id)
             if (this.runs.size && !this.latest) this.status('Agent is working.')
@@ -321,7 +323,9 @@ export class VoiceSession {
 
   observe(stream: string, event: HeadlessStreamEvent) {
     if (event.type === 'started') {
+      const wasIdle = this.runs.size === 0
       this.runs.set(stream, event.modelName)
+      if (this.active && wasIdle) this.sink?.({ type: 'executor', working: true })
       this.facts.clear()
       this.entry('run', event.modelName, stream)
       if (this.spokenRequests.has(stream)) {
@@ -386,6 +390,7 @@ export class VoiceSession {
         this.status(text, true, true)
         this.delegation = undefined
         this.runs.delete(stream)
+        if (this.active && !this.runs.size) this.sink?.({ type: 'executor', working: false })
         // A detached child can settle while the parent is returning its final answer.
         // Keep any resulting obligation for its registered successor.
         if (!this.progress.due()) this.progress.acknowledge()

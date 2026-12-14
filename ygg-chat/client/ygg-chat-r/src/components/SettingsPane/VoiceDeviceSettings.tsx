@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Mic, Volume2 } from 'lucide-react'
 import { microphoneDenied, microphoneUnavailable, saveVoiceDevice, stopOnMobileHide, testVoiceOutput, voiceDevice, type VoiceDevice } from '../../features/chats/voiceAudio'
+import { voiceIdleMinutes, type VoiceIdleMinutes } from '../../features/chats/voiceIdleTimeout'
 import { createVoiceInput, defaultCutoff, readCutoff, saveCutoff, defaultFiltering, readFiltering, saveFiltering, type VoiceInput } from '../../features/chats/voiceInput'
 import type { useVoiceSession } from '../../hooks/useVoiceSession'
 import { VoiceInputMeter } from '../ChatPane/VoiceInputMeter'
 import type { SettingsSectionThemeColors } from './settingsSectionTheme'
 
-export type VoiceSettingsSession = Pick<ReturnType<typeof useVoiceSession>, 'state' | 'microphone' | 'muted' | 'changeDevice'>
+export type VoiceSettingsSession = Pick<ReturnType<typeof useVoiceSession>, 'state' | 'microphone' | 'muted' | 'changeDevice' | 'idleMinutes' | 'changeIdleMinutes'>
 
 export function VoiceDeviceSettings({ voice, colors }: { voice: VoiceSettingsSession; colors: SettingsSectionThemeColors | null }) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
@@ -164,6 +165,20 @@ export function VoiceDeviceSettings({ voice, colors }: { voice: VoiceSettingsSes
           </div>
         </div>
       })}
+    </div>
+    <div className='flex flex-wrap items-center justify-between gap-2'>
+      <label htmlFor='voice-idle-timeout'>Auto-end voice call</label>
+      <select id='voice-idle-timeout' value={voice.idleMinutes} style={controlStyle}
+        className='min-w-0 rounded-xl bg-white/80 px-3 py-2 dark:bg-white/10 dark:[color-scheme:dark]'
+        onChange={event => {
+          setError('')
+          try { voice.changeIdleMinutes(Number(event.currentTarget.value) as VoiceIdleMinutes) }
+          catch { setError('Could not save the voice auto-end setting.') }
+        }}>
+        {voiceIdleMinutes.map(minutes => <option key={minutes} value={minutes}>
+          {minutes ? `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : 'Never'}
+        </option>)}
+      </select>
     </div>
     <div className='space-y-1'>
       <div className='flex items-center gap-2'>
